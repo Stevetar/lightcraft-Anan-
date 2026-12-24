@@ -78,17 +78,6 @@ pub(super) fn display_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens
 pub(super) fn interface_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens) {
     let system = app.system_theme(ui.ctx());
     appearance(ui, t, &mut app.ui.settings, system);
-    let mut essentials = app.ui.settings.essentials_on();
-    if check(ui, "settings.essentials", &mut essentials, "Essentials mode") {
-        app.ui.settings.essentials = Some(essentials);
-    }
-    hint(
-        ui,
-        t,
-        crate::i18n::tr(
-            "Shows only the everyday photo tools and prepares fewer photos in the background, so the computer stays free for the photo on screen. Hidden tools keep their shortcuts, and edits made with them stay.",
-        ),
-    );
     let mut reduce = app.reduce_motion();
     let has_system = app.system_reduce_motion_available();
     ui.horizontal(|ui| {
@@ -109,6 +98,17 @@ pub(super) fn interface_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Toke
             app.ui.settings.reduce_motion = None;
         }
     });
+    let mut essentials = app.ui.settings.essentials_on();
+    if check(ui, "settings.essentials", &mut essentials, "Essentials mode") {
+        app.ui.settings.essentials = Some(essentials);
+    }
+    hint(
+        ui,
+        t,
+        crate::i18n::tr(
+            "Shows only the everyday photo tools and prepares fewer photos in the background, so the computer stays free for the photo on screen. Hidden tools keep their shortcuts, and edits made with them stay.",
+        ),
+    );
     heading(ui, t, "Filmstrip");
     check(ui, "settings.filmNames", &mut app.ui.settings.film_names, "Show file names");
     check(ui, "settings.filmBadges", &mut app.ui.settings.film_badges, "Show ratings, flags and edit badges");
