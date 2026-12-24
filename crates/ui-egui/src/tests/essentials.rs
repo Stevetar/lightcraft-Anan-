@@ -82,6 +82,8 @@ fn a_section_the_photo_has_edits_in_stays() {
     let mut h = edit_panel();
     run(&mut h, "view.essentials", json!({"on": true}));
     assert!(shown(&mut h, "section:optics"));
+    h.app.ui.open_sections = vec!["detail".into()];
+    assert!(shown(&mut h, "denoise:enabled"), "AI Denoise is an everyday tool");
     assert!(!shown(&mut h, "section:calibration") && !shown(&mut h, "section:lensBlur"));
     run(&mut h, "develop.set", json!({"control": "calibration.redHue", "value": 20.0}));
     assert!(shown(&mut h, "section:calibration"), "its edits can be seen and undone");

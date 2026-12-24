@@ -5,8 +5,8 @@
 ### Essentials mode
 - The desktop app now opens with the everyday photo tools only: import, cull, develop, crop, remove, mask, presets and
   export. View ▸ Appearance ▸ Essentials Mode (or Settings ▸ Interface; `view.essentials {on?}` for scripts) shows everything again.
-  Nothing is removed: hidden tools keep their shortcuts, and a photo with Lens Blur, Calibration or AI Denoise edits
-  still shows that section.
+  Nothing is removed: hidden tools keep their shortcuts, and a photo with Lens Blur or Calibration edits still shows
+  that section.
 - While it is on, only the next photo or two are prepared in the background, and no previews are built for the whole
   view, so the processor and memory stay free for the photo on screen.
 
