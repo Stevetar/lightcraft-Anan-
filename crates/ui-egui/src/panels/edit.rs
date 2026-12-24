@@ -172,6 +172,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     }
     divider(ui);
 
+    // Essentials mode leaves out the rarely used sections, never one this photo has edits in
+    let essentials = app.ui.settings.essentials_on();
     section(app, ui, &d, "light", "Light", |app, ui, d| {
         hdr_row(app, ui, d, id);
         for c in ["light.exposure", "light.contrast", "light.highlights", "light.shadows", "light.whites", "light.blacks"] {
@@ -306,14 +308,16 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
         for c in ["detail.sharpenAmount", "detail.sharpenRadius", "detail.sharpenDetail", "detail.sharpenMasking"] {
             control(app, ui, d, c, c == "detail.sharpenAmount" || d.detail.sharpen_amount > 0.0);
         }
-        // AI Denoise is its own tool, apart from the manual noise reduction sliders below it
-        sub_title(ui, crate::i18n::tr("AI Denoise"));
-        // AI Denoise: how much of the photo's cleaned picture to mix in (raw files only), and what that picture is doing
-        let applicable = !matches!(app.session.denoise_photo_state(id), lightcraft_engine::denoise::PhotoState::NotApplicable);
-        let on = d.enhance.denoise_enabled();
-        super::denoise::detail_toggle(app, ui, id, on, applicable);
-        control(app, ui, d, "enhance.denoise", applicable && on);
-        super::denoise::detail_status(app, ui, id, if on { d.enhance.denoise } else { 0.0 });
+        if !essentials || d.enhance != Default::default() {
+            // AI Denoise is its own tool, apart from the manual noise reduction sliders below it
+            sub_title(ui, crate::i18n::tr("AI Denoise"));
+            // AI Denoise: how much of the photo's cleaned picture to mix in (raw files only), and what that picture is doing
+            let applicable = !matches!(app.session.denoise_photo_state(id), lightcraft_engine::denoise::PhotoState::NotApplicable);
+            let on = d.enhance.denoise_enabled();
+            super::denoise::detail_toggle(app, ui, id, on, applicable);
+            control(app, ui, d, "enhance.denoise", applicable && on);
+            super::denoise::detail_status(app, ui, id, if on { d.enhance.denoise } else { 0.0 });
+        }
         sub_title(ui, crate::i18n::tr("Noise Reduction"));
         for c in ["detail.nrLuminance", "detail.nrDetail", "detail.nrContrast", "detail.nrColor", "detail.nrColorDetail", "detail.nrColorSmoothness"]
         {
@@ -387,21 +391,25 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
         }
         ui.add_space(8.0);
     });
-    section(app, ui, &d, "lensBlur", "Lens Blur", |app, ui, d| {
-        lens_blur(app, ui, d);
-        ui.add_space(8.0);
-    });
-    // Lightroom Classic's Calibration panel (the cloud app hides it): last, like there.
-    section(app, ui, &d, "calibration", "Calibration", |app, ui, d| {
-        sub_title(ui, crate::i18n::tr("Shadows"));
-        control(app, ui, d, "calibration.shadowsTint", true);
-        for (title, k) in [("Red Primary", "red"), ("Green Primary", "green"), ("Blue Primary", "blue")] {
-            sub_title(ui, title);
-            control(app, ui, d, &format!("calibration.{k}Hue"), true);
-            control(app, ui, d, &format!("calibration.{k}Sat"), true);
-        }
-        ui.add_space(8.0);
-    });
+    if !essentials || d.lens_blur != Default::default() {
+        section(app, ui, &d, "lensBlur", "Lens Blur", |app, ui, d| {
+            lens_blur(app, ui, d);
+            ui.add_space(8.0);
+        });
+    }
+    if !essentials || d.calibration != Default::default() {
+        // Lightroom Classic's Calibration panel (the cloud app hides it): last, like there.
+        section(app, ui, &d, "calibration", "Calibration", |app, ui, d| {
+            sub_title(ui, crate::i18n::tr("Shadows"));
+            control(app, ui, d, "calibration.shadowsTint", true);
+            for (title, k) in [("Red Primary", "red"), ("Green Primary", "green"), ("Blue Primary", "blue")] {
+                sub_title(ui, title);
+                control(app, ui, d, &format!("calibration.{k}Hue"), true);
+                control(app, ui, d, &format!("calibration.{k}Sat"), true);
+            }
+            ui.add_space(8.0);
+        });
+    }
     ui.add_space(40.0);
     // A pending numeric edit commits on blur before the explicit Reset takes precedence.
     if reset_clicked {

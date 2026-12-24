@@ -24,6 +24,7 @@ pub mod destination;
 pub mod dialogs;
 pub mod docking;
 mod drop_overlay;
+mod essentials;
 pub mod export_task;
 mod find_similar;
 mod focus_scan;

@@ -6,8 +6,11 @@
 //! everything ever decoded. `malloc_zone_pressure_relief` (libSystem) returns those pages now.
 //! Elsewhere (glibc, Windows) blocks this large are unmapped when freed: nothing to do.
 //!
-//! This is LightCraft's only crate allowed `unsafe` (one FFI call, in `macos`). Its API is safe,
-//! and on failure or on other platforms it simply releases nothing.
+//! It also asks Windows how much memory the machine has, which the other systems answer without
+//! native calls (`lightcraft_engine::memory`).
+//!
+//! One of the two crates allowed `unsafe` (one FFI call each in `macos` and `windows`). Its API is
+//! safe, and on failure or on other platforms it simply releases, or knows, nothing.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 /// Return free allocator pages to the system. Returns the number of bytes released (always 0 on
@@ -21,6 +24,32 @@ pub fn release_free_memory() -> usize {
     #[cfg(not(target_os = "macos"))]
     {
         0
+    }
+}
+
+/// Physical memory of the machine in bytes, on Windows (`None` elsewhere, or when Windows gives no answer).
+pub fn windows_total_memory() -> Option<u64> {
+    #[cfg(windows)]
+    {
+        windows::total_memory()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod windows {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+    pub fn total_memory() -> Option<u64> {
+        let mut status = MEMORYSTATUSEX { dwLength: u32::try_from(size_of::<MEMORYSTATUSEX>()).ok()?, ..Default::default() };
+        // SAFETY: `status` is a live, writable MEMORYSTATUSEX whose `dwLength` holds its size, as the
+        // function requires; it only writes that struct and keeps no pointer to it.
+        let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
+        (ok != 0 && status.ullTotalPhys > 0).then_some(status.ullTotalPhys)
     }
 }
 
@@ -68,6 +97,13 @@ mod tests {
         // The allocator must still work normally afterwards.
         let again = vec![7u8; 16 << 20];
         assert_eq!(again[again.len() - 1], 7);
+    }
+
+    #[test]
+    fn windows_says_how_much_memory_the_machine_has() {
+        let total = super::windows_total_memory();
+        assert_eq!(total.is_some(), cfg!(windows));
+        assert!(total.is_none_or(|bytes| bytes > 256 << 20), "{total:?}");
     }
 
     #[test]

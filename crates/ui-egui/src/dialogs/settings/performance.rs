@@ -204,7 +204,10 @@ fn background_prep(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens) {
         }
         hint(ui, t, crate::i18n::tr("For example, a timelapse library can prepare nothing while a wedding library prepares everything."));
     }
-    let cur = app.session.prep_settings();
+    if app.ui.settings.essentials_on() {
+        hint(ui, t, crate::i18n::tr("Essentials mode is on: only the next photo or two are made ready, whatever is chosen here."));
+    }
+    let cur = app.session.prep.library.unwrap_or(app.session.prep.app);
     let mut patch: Option<Value> = None;
     let scopes = [(Scope::All, "Every photo"), (Scope::Marked, "Picks, rated and labelled"), (Scope::OnScreen, "Only the photo on screen")];
     for (mode, key, title) in [(Mode::Culling, "culling", "Culling (a folder before import)"), (Mode::Library, "library", "Library")] {

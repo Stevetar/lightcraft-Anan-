@@ -424,8 +424,12 @@ pub(crate) fn selection_deleted(app: &LightcraftApp) -> bool {
 }
 
 /// Items only some hosts have are left out of the others' menus (the web build's library backup);
-/// Restore and Delete Permanently replace Delete for photos in Recently Deleted.
+/// Restore and Delete Permanently replace Delete for photos in Recently Deleted. Essentials mode
+/// leaves out what it hides.
 fn host_supports(app: &LightcraftApp, id: &str) -> bool {
+    if crate::essentials::hides_command(app, id) {
+        return false;
+    }
     match id {
         // Nightly is updated by the ArtCraft Launcher: the Help item would query the stable feed.
         "app.checkForUpdates" => !crate::channel::is_nightly(),
@@ -471,6 +475,7 @@ pub fn checked(app: &LightcraftApp, id: &str) -> Option<bool> {
         "view.leftPanel" => Some(u.left_panel),
         "view.rightPanel" => Some(u.right != RightPanel::None),
         "view.allPanels" => Some(u.all_panels_hidden()),
+        "view.essentials" => Some(u.settings.essentials_on()),
         "view.faceBoxes" => Some(u.face_boxes),
         "view.focusPoint" => Some(u.settings.focus_point),
         "view.zoomToFocus" => Some(u.settings.zoom_to_focus),

@@ -1,5 +1,20 @@
 # What's new in LightCraft
 
+## 2026-12-24
+
+### Essentials mode
+- The desktop app now opens with the everyday photo tools only: import, cull, develop, crop, remove, mask, presets and
+  export. View ▸ Appearance ▸ Essentials Mode (or Settings ▸ Interface; `view.essentials {on?}` for scripts) shows everything again.
+  Nothing is removed: hidden tools keep their shortcuts, and a photo with Lens Blur, Calibration or AI Denoise edits
+  still shows that section.
+- While it is on, only the next photo or two are prepared in the background, and no previews are built for the whole
+  view, so the processor and memory stay free for the photo on screen.
+
+### Windows knows how much memory the computer has
+- On Windows LightCraft couldn't read the size of the memory, so the check that refuses an export or a merge too big for
+  the computer never ran, and the caches took up to 1.5 GB on computers with little memory. Both now work as on macOS
+  and Linux.
+
 ## 2026-10-29
 
 ### Select by a single star rating
