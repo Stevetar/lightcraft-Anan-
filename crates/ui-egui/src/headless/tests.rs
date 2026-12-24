@@ -3137,6 +3137,29 @@ fn slider_nudge_and_pick_advance() {
     assert_ne!(h.app.session.active(), Some(first), "advanced");
 }
 
+/// A click or drag leaves the slider focused: Up / Down nudge it, Left / Right still step through the photos.
+#[test]
+fn a_focused_slider_leaves_left_and_right_to_the_photos() {
+    let mut h = demo([1300.0, 900.0]);
+    let t = Duration::from_secs(10);
+    let ids = h.app.session.visible_cloned();
+    h.app.run("library.select", json!({"ids": [ids[0].0]})).unwrap();
+    h.request("ui.set", json!({"view": "detail", "right": "edit", "openSections": ["light"]}), t);
+    h.settle(SETTLE);
+    assert_eq!(h.request("ui.clickWidget", json!({"id": "slider:light.exposure"}), t)["ok"], true);
+    let exposure = |h: &Headless| h.app.session.develop_of(ids[0]).unwrap().light.exposure;
+    let before = exposure(&h);
+    h.request("ui.key", json!({"key": "right"}), t);
+    assert_eq!(h.app.session.active(), Some(ids[1]));
+    h.request("ui.key", json!({"key": "left"}), t);
+    assert_eq!(h.app.session.active(), Some(ids[0]));
+    assert_eq!(exposure(&h), before, "stepping edits nothing");
+    assert!(crate::widgets::slider_has_focus(&h.view.ctx), "the slider stays selected");
+    h.request("ui.key", json!({"key": "up"}), t);
+    assert_eq!(h.app.session.active(), Some(ids[0]));
+    assert!(exposure(&h) > before);
+}
+
 /// Click a slider's value and type one (issue #322): Return sets it as one undo step, Esc
 /// keeps the old value, and the keys typed don't reach the shortcuts (1 = one star).
 #[test]
