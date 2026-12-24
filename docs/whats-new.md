@@ -15,6 +15,18 @@
   the computer never ran, and the caches took up to 1.5 GB on computers with little memory. Both now work as on macOS
   and Linux.
 
+### Left and Right step through the photos after a slider was used
+- After a click or drag on an Edit slider, the Left and Right arrow keys did nothing. They now go to the previous and next
+  photo; Up and Down still move the slider.
+
+### Portrait raws open a little faster at full size
+- Turning a portrait photo upright now uses every processor core: about 0.05 s instead of 0.33 s for a 24-megapixel raw,
+  each time it is decoded at full size (zooming to 100 %, exporting).
+
+### The update offer waits for the open dialog
+- At the first start the update offer was drawn over the Welcome or Lens Profiles dialog and covered its buttons. It now
+  opens once that dialog is closed.
+
 ## 2026-10-29
 
 ### Select by a single star rating
