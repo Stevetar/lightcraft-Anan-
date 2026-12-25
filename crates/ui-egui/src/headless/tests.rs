@@ -3484,7 +3484,11 @@ fn browsing_the_same_folder_again_does_not_restart() {
     }));
     let browse = |h: &mut Headless| h.request("engine.execute", json!({"command": "library.browse", "params": {"path": dir.to_string_lossy()}}), t);
     assert_eq!(browse(&mut h)["result"]["scanning"], true);
-    std::thread::sleep(Duration::from_millis(200));
+    // a busy machine can take a while to start the first read
+    let t0 = std::time::Instant::now();
+    while started.load(std::sync::atomic::Ordering::Relaxed) == 0 && t0.elapsed() < t {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert_eq!(browse(&mut h)["result"]["scanning"], true);
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(started.load(std::sync::atomic::Ordering::Relaxed), 1, "the second click must not start another read");
