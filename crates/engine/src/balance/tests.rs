@@ -74,7 +74,7 @@ fn a_blue_cast_frame_gets_warmer() {
 #[test]
 fn a_frame_without_neutrals_keeps_its_white_balance() {
     let (mut s, id) = photo(0.5, [1.0, 0.55, 0.1], 0.0);
-    let before = s.develop_of(id).unwrap().wb.clone();
+    let before = s.develop_of(id).unwrap().wb;
     balance(&mut s);
     assert_eq!(s.develop_of(id).unwrap().wb, before, "gold stays gold");
 }
