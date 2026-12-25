@@ -99,6 +99,13 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
             let _ = app.run("develop.hdr", json!({"enabled": !d.hdr.enabled}));
         }
         reset_clicked = clicks.reset;
+        ui.add_space(6.0);
+        let tip = "Give each selected photo its own exposure and white balance, and keep the rest of its look";
+        if text_button(ui, "balance", crate::i18n::tr("Balance Photo"), false).on_hover_text(crate::i18n::tr(tip)).clicked()
+            && let Err(e) = app.run("develop.balance", json!({}))
+        {
+            app.toast(ui.ctx(), e);
+        }
     });
     if let Some(why) = &preview_only {
         let reload = egui::Frame::NONE

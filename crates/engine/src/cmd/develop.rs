@@ -710,6 +710,35 @@ pub fn specs() -> Vec<CommandSpec> {
             Ok(first.unwrap_or_default())
         }),
         cmd!(
+            "develop.balance",
+            "Balance Photo",
+            ["Photo"],
+            None,
+            "{ids?} — give each selected photo its own Exposure and white balance (and Shadows / Blacks on night frames) on top of its look, so a set edited with one preset comes out even; one undo step per photo; photos that can't be read are skipped → {changed, skipped: [id]}",
+            has_selection,
+            |s, p| {
+                const C: &str = "develop.balance";
+                let (mut balanced, mut skipped, mut failed) = (Vec::new(), Vec::new(), None);
+                for id in s.targets(p)? {
+                    // a wrong id is a bad request, unlike a photo that can't be read just now
+                    if s.catalog.photo(id).is_none() {
+                        return Err(bad(C, format!("no such photo: {}", id.0)));
+                    }
+                    match crate::balance::Input::new(s, id).ok_or_else(|| "not a picture".to_string()).and_then(|i| i.run()) {
+                        Ok(d) => balanced.push((id, d)),
+                        Err(e) => {
+                            failed.get_or_insert(e);
+                            skipped.push(id.0);
+                        }
+                    }
+                }
+                if let (true, Some(e)) = (balanced.is_empty(), failed) {
+                    return Err(bad(C, e));
+                }
+                Ok(json!({"changed": crate::balance::commit(s, balanced)?, "skipped": skipped}))
+            }
+        ),
+        cmd!(
             "develop.wb",
             "White Balance",
             [],

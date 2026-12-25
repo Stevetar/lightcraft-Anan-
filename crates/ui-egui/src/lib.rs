@@ -93,6 +93,7 @@ pub use widgets::text_field;
 
 mod app;
 mod auto_settings;
+mod balance;
 mod caches;
 mod clock;
 mod services;

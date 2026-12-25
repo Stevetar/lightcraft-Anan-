@@ -1,5 +1,14 @@
 # What's new in LightCraft
 
+## 2026-12-25
+
+### Balance Photo evens out a set after a preset
+- The new **Balance Photo** button under Auto in the Edit panel (also Photo ▸ Balance Photo, and `develop.balance {ids?}` for scripts)
+  gives each selected photo its own Exposure and white balance, so photos edited with one preset match although their light
+  differed. Night frames also get Shadows and Blacks raised until the sky is no longer solid black. Everything else the preset set stays.
+- It works in the background on any number of photos, can be cancelled, and each photo is its own undo step. Photos that are
+  already balanced are left alone, and frames without real whites or greys (gold, saffron) keep their white balance.
+
 ## 2026-12-24
 
 ### Essentials mode

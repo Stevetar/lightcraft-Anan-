@@ -1,0 +1,113 @@
+use std::sync::Arc;
+
+use lightcraft_catalog::PhotoId;
+use lightcraft_pipeline::SourceInfo;
+use serde_json::json;
+
+use super::*;
+use crate::media::SourceLevel;
+
+/// A demo library whose first photo is a raw made of a grey ramp up to `top` (scene linear) with the colour cast
+/// `cast`; the part `sky` of its rows is almost black.
+fn photo(top: f32, cast: [f32; 3], sky: f32) -> (Session, PhotoId) {
+    let mut s = Session::with_demo();
+    let id = s.visible_cloned()[0];
+    let (w, h) = (96, 64);
+    let mut img = lightcraft_raster::Rgb32f::new(w, h);
+    for (i, px) in img.data.iter_mut().enumerate() {
+        let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
+        let v = if y < sky { 0.0006 } else { top * (0.15 + 0.85 * x) };
+        *px = cast.map(|c| c * v);
+    }
+    let info = SourceInfo { raw: true, as_shot_temp: 5200.0, as_shot_tint: 0.0, ..Default::default() };
+    s.media.insert_with_info(id, SourceLevel::Thumb, Arc::new(img), info);
+    s.execute("library.select", &json!({"ids": [id.0]})).unwrap();
+    (s, id)
+}
+
+fn look(s: &mut Session, id: PhotoId) -> Measure {
+    let settings = s.develop_of(id).unwrap();
+    let mut input = Input::new(s, id).unwrap();
+    Measure::of(&input.render(&settings).unwrap())
+}
+
+fn balance(s: &mut Session) {
+    s.execute("develop.balance", &json!({})).unwrap();
+}
+
+#[test]
+fn a_dark_frame_gets_brighter_and_keeps_its_look() {
+    let (mut s, id) = photo(0.12, [1.0; 3], 0.0);
+    s.execute("develop.set", &json!({"control": "color.vibrance", "value": 25.0})).unwrap();
+    let before = look(&mut s, id);
+    balance(&mut s);
+    let after = look(&mut s, id);
+    assert!(after.mean > before.mean + 0.1, "{before:?} → {after:?}");
+    let d = s.develop_of(id).unwrap();
+    assert_eq!((d.color.vibrance, d.light.shadows, d.light.contrast), (25.0, 0.0, 0.0), "only a night frame's shadows move");
+}
+
+/// Mostly bright cloud over a dark shore: the mean asks for more light, the clouds have none to spare.
+#[test]
+fn a_bright_sky_is_not_blown_for_a_dark_foreground() {
+    let (mut s, id) = photo(0.004, [1.0; 3], 0.0);
+    let mut img = lightcraft_raster::Rgb32f::new(96, 64);
+    for (i, px) in img.data.iter_mut().enumerate() {
+        *px = [if i / 96 < 26 { 0.55 + 0.2 * (i % 96) as f32 / 96.0 } else { 0.01 }; 3];
+    }
+    s.media.insert_with_info(id, SourceLevel::Thumb, Arc::new(img), s.source_info(id));
+    let before = look(&mut s, id);
+    balance(&mut s);
+    let after = look(&mut s, id);
+    assert!(before.mean < 0.45 && after.blown <= before.blown.max(BLOWN_MAX), "{before:?} → {after:?}");
+}
+
+#[test]
+fn a_blue_cast_frame_gets_warmer() {
+    let (mut s, id) = photo(0.7, [0.9, 1.0, 1.12], 0.0);
+    let before = look(&mut s, id);
+    balance(&mut s);
+    let after = look(&mut s, id);
+    assert!(before.red_blue < NEUTRAL.0 && after.red_blue > before.red_blue, "{before:?} → {after:?}");
+}
+
+#[test]
+fn a_frame_without_neutrals_keeps_its_white_balance() {
+    let (mut s, id) = photo(0.5, [1.0, 0.55, 0.1], 0.0);
+    let before = s.develop_of(id).unwrap().wb.clone();
+    balance(&mut s);
+    assert_eq!(s.develop_of(id).unwrap().wb, before, "gold stays gold");
+}
+
+#[test]
+fn a_night_sky_is_lifted_off_black() {
+    let (mut s, id) = photo(0.4, [1.0; 3], 0.4);
+    let before = look(&mut s, id);
+    balance(&mut s);
+    let (after, d) = (look(&mut s, id), s.develop_of(id).unwrap());
+    assert!(after.p10 > before.p10 && d.light.shadows > 0.0, "{before:?} → {after:?}");
+}
+
+#[test]
+fn a_balanced_photo_is_left_alone() {
+    let (mut s, id) = photo(0.3, [0.9, 1.0, 1.1], 0.0);
+    balance(&mut s);
+    let (once, commits) = (s.develop_of(id).unwrap(), s.commits());
+    balance(&mut s);
+    assert_eq!((s.develop_of(id).unwrap(), s.commits()), (once, commits));
+}
+
+#[test]
+fn each_photo_is_its_own_undo_step() {
+    let mut s = Session::with_demo();
+    let ids: Vec<u64> = s.visible_cloned().iter().take(3).map(|i| i.0).collect();
+    s.execute("develop.set", &json!({"control": "light.exposure", "value": -2.0, "ids": ids})).unwrap();
+    let r = s.execute("develop.balance", &json!({"ids": ids})).unwrap();
+    assert_eq!(r["changed"], 3);
+    let dark = |s: &Session| ids.iter().filter(|i| s.develop_of(PhotoId(**i)).unwrap().light.exposure == -2.0).count();
+    assert_eq!(dark(&s), 0);
+    for left in 1..=3 {
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(dark(&s), left);
+    }
+}

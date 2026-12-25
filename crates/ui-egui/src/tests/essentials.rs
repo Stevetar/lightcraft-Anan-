@@ -68,7 +68,7 @@ fn it_hides_the_specialist_tools_and_brings_them_back() {
     for id in ["icon:redeye", "icon:versions", "icon:people", "icon:survey", "icon:discord"] {
         assert!(!shown(&mut h, id), "{id}");
     }
-    for id in ["icon:edit", "icon:crop", "icon:remove", "icon:masking", "icon:detail", "icon:import"] {
+    for id in ["icon:edit", "icon:crop", "icon:remove", "icon:masking", "icon:detail", "icon:import", "button:balance"] {
         assert!(shown(&mut h, id), "{id}");
     }
 

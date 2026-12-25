@@ -264,6 +264,7 @@ const LAYOUT: &[(&str, &[&str])] = &[
             "photo.convertToDng",
             "---",
             "develop.auto",
+            "develop.balance",
             "develop.treatment",
             "develop.reset",
             "develop.matchExposure",
