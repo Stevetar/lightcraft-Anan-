@@ -376,6 +376,8 @@ pub struct LightcraftApp {
     /// The look the loupe shows while the pointer rests on a preset or profile (set by the
     /// panels each frame; nothing is committed, no history entry).
     pub hover_preview: Option<HoverPreview>,
+    /// The photos being balanced after a preset, and the flag that stops each run ([`balance`]).
+    preset_balances: Vec<(Vec<lightcraft_catalog::PhotoId>, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
     /// The window is in full screen (as last reported by the host, or as last requested).
     pub window_is_fullscreen: bool,
     /// The GPU preference last applied (`app.gpu`), to apply Settings changes once.

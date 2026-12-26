@@ -1,5 +1,19 @@
 # What's new in LightCraft
 
+## 2026-12-26
+
+### Presets balance each photo by themselves
+- Applying a preset now also balances every photo it goes on, as the Balance Photo button does: no second click. The preset
+  shows at once and the balance follows in the background. Preset and balance are one undo step for each photo.
+- It is **on by default in Essentials mode**, off otherwise. Settings ▸ Interface ▸ **Balance each photo after a preset** changes it.
+- For scripts and agents: `preset.apply {id, balance: true | false}`. Left out, the app follows the setting; without the app nothing is balanced.
+
+### Balance Photo: brighter night skies, less glare, steadier white
+- Night frames get their dark parts raised much further (Shadows, the curve's Shadows, then Blacks), so the sky shows its clouds.
+- Where too much of a frame is nearly white, Highlights and Whites come down until the light parts keep their detail.
+- Photos taken under the same light now get nearly the same white balance, however much cream wall or skin is in the frame.
+- Well-lit frames end a little brighter, and a selection is balanced about twice as fast.
+
 ## 2026-12-25
 
 ### Balance Photo evens out a set after a preset

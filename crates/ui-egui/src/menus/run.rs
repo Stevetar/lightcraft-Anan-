@@ -245,6 +245,9 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
     if id == "develop.balance" {
         return Some(crate::balance::command(app, p));
     }
+    if id == "preset.apply" {
+        return crate::balance::preset(app, p);
+    }
     if id == "photo.reload" {
         // the files are read in the background (a raw's decode takes a second or more)
         return crate::reload::command(app, p);

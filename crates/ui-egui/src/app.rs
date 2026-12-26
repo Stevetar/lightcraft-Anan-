@@ -131,6 +131,7 @@ impl LightcraftApp {
             last_export_result: None,
             slideshow_export_reported: true,
             hover_preview: None,
+            preset_balances: Vec::new(),
             window_is_fullscreen: false,
             gpu_applied: None,
             gpu_notice: false,

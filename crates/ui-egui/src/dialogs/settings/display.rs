@@ -109,6 +109,17 @@ pub(super) fn interface_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Toke
             "Shows only the everyday photo tools and prepares fewer photos in the background, so the computer stays free for the photo on screen. Hidden tools keep their shortcuts, and edits made with them stay.",
         ),
     );
+    let mut balance = app.ui.settings.balance_presets_on();
+    if check(ui, "settings.balancePresets", &mut balance, "Balance each photo after a preset") {
+        app.ui.settings.balance_presets = Some(balance);
+    }
+    hint(
+        ui,
+        t,
+        crate::i18n::tr(
+            "Applying a preset also gives each photo its own exposure and white balance, as Balance Photo does. On in Essentials mode until you change it here.",
+        ),
+    );
     heading(ui, t, "Filmstrip");
     check(ui, "settings.filmNames", &mut app.ui.settings.film_names, "Show file names");
     check(ui, "settings.filmBadges", &mut app.ui.settings.film_badges, "Show ratings, flags and edit badges");

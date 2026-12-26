@@ -111,3 +111,56 @@ fn each_photo_is_its_own_undo_step() {
         assert_eq!(dark(&s), left);
     }
 }
+
+/// Pale rows over darker ones: a frame lit well overall whose light part is nearly white.
+#[test]
+fn glare_is_pulled_back() {
+    let (mut s, id) = photo(0.3, [1.0; 3], 0.0);
+    let mut img = lightcraft_raster::Rgb32f::new(96, 64);
+    for (i, px) in img.data.iter_mut().enumerate() {
+        *px = [if i / 96 < 10 { 0.75 } else { 0.05 + 0.1 * (i % 96) as f32 / 96.0 }; 3];
+    }
+    s.media.insert_with_info(id, SourceLevel::Thumb, Arc::new(img), s.source_info(id));
+    balance(&mut s);
+    let l = s.develop_of(id).unwrap().light.clone();
+    assert!(l.highlights < 0.0 && l.whites < 0.0, "{l:?}");
+}
+
+/// A cream wall beside white cloth: judged under the balance being tried, the wall turns "white" as the picture cools
+/// and draws it cooler still. Two such frames that differ in how much wall they show get about the same balance.
+#[test]
+fn a_cream_wall_does_not_drag_the_white_balance_along() {
+    let mut temps = [0.0; 2];
+    for (temp, wall) in temps.iter_mut().zip([10, 40]) {
+        let (mut s, id) = photo(0.3, [1.0; 3], 0.0);
+        let mut img = lightcraft_raster::Rgb32f::new(96, 64);
+        for (i, px) in img.data.iter_mut().enumerate() {
+            *px = match i / 96 {
+                y if y < wall => [0.6, 0.54, 0.42],
+                y if y < wall + 8 => [0.5; 3],
+                _ => [0.06; 3],
+            };
+        }
+        s.media.insert_with_info(id, SourceLevel::Thumb, Arc::new(img), s.source_info(id));
+        balance(&mut s);
+        *temp = s.develop_of(id).unwrap().wb.temp;
+    }
+    let apart = (1e6 / temps[0] - 1e6 / temps[1]).abs();
+    assert!(apart < WB_REACH.0 / 3.0, "{temps:?}");
+}
+
+#[test]
+fn a_preset_can_balance_in_the_same_undo_step() {
+    let mut s = Session::with_demo();
+    let ids: Vec<u64> = s.visible_cloned().iter().take(2).map(|i| i.0).collect();
+    s.execute("develop.set", &json!({"control": "light.exposure", "value": -2.0, "ids": ids})).unwrap();
+    let steps = s.undo.len();
+    let r = s.execute("preset.apply", &json!({"id": "lc.bw-high-contrast", "ids": ids, "balance": true})).unwrap();
+    assert_eq!((&r["balanced"], s.undo.len()), (&json!(2), steps + 2));
+    let exposure = |s: &Session, i: usize| s.develop_of(PhotoId(ids[i])).unwrap().light.exposure;
+    assert!(exposure(&s, 0) > -2.0 && exposure(&s, 1) > -2.0);
+    s.execute("edit.undo", &json!({})).unwrap();
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!((exposure(&s, 0), exposure(&s, 1)), (-2.0, -2.0));
+    assert!(s.execute("preset.apply", &json!({"id": "lc.bw-high-contrast", "balance": 1})).is_err());
+}

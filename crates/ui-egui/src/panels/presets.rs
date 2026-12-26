@@ -19,7 +19,7 @@ use crate::{HoverPreview, LightcraftApp};
 /// Long edge of preset thumbnails (px).
 const THUMB_EDGE: usize = 128;
 
-/// The preset amount slider may replace only the undo step it created.
+/// The preset amount slider may replace only the undo steps the preset created.
 #[derive(Clone)]
 struct AppliedPreset {
     id: String,
@@ -27,11 +27,28 @@ struct AppliedPreset {
     selected: Vec<lightcraft_catalog::PhotoId>,
     active: Option<lightcraft_catalog::PhotoId>,
     commits: u64,
+    /// The undo steps it is: one, or one for each photo once they are balanced ([`crate::balance`]).
+    steps: usize,
+    /// The amount was dragged: the photos are balanced when the pointer lets go.
+    unbalanced: bool,
 }
 
 impl AppliedPreset {
+    /// Where the panel keeps it.
+    fn key() -> egui::Id {
+        egui::Id::unique("preset-amount")
+    }
+
     fn new(session: &lightcraft_engine::Session, id: String, amount: f64) -> Self {
-        Self { id, amount, selected: session.selection.ids.clone(), active: session.active(), commits: session.commits() }
+        Self {
+            id,
+            amount,
+            selected: session.selection.ids.clone(),
+            active: session.active(),
+            commits: session.commits(),
+            steps: 1,
+            unbalanced: false,
+        }
     }
 
     fn is_current(&self, session: &lightcraft_engine::Session) -> bool {
@@ -82,6 +99,31 @@ impl AppliedByPhoto {
     }
 }
 
+/// The photos `preset` was given at commit `commits` are balanced now, an undo step for each: the slider and the marks
+/// go with the new steps.
+pub(crate) fn rebased(
+    ctx: &egui::Context,
+    session: &lightcraft_engine::Session,
+    preset: &str,
+    photos: &[lightcraft_catalog::PhotoId],
+    commits: u64,
+) {
+    ctx.data_mut(|d| {
+        if let Some(last) = d.get_temp::<AppliedPreset>(AppliedPreset::key()).filter(|l| l.commits == commits && l.id == preset) {
+            let steps = (session.commits() - commits) as usize;
+            d.insert_temp(AppliedPreset::key(), AppliedPreset { commits: session.commits(), steps, ..last });
+        }
+        let key = egui::Id::unique(AppliedByPhoto::ID);
+        let mut map: AppliedByPhoto = d.get_temp(key).unwrap_or_default();
+        for photo in photos {
+            if let (Some(mark), Some(now)) = (map.0.get_mut(photo).filter(|m| m.0 == preset), session.develop_of(*photo)) {
+                mark.1 = now;
+            }
+        }
+        d.insert_temp(key, map);
+    });
+}
+
 /// The Presets panel: the Favorites section of starred presets on top (issue #1999), then the
 /// groups of built-in and user presets, each row applying its preset on click.
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
@@ -123,7 +165,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         });
         divider(ui);
         // amount slider (applies to the last applied preset)
-        let amt_id = egui::Id::unique("preset-amount");
+        let amt_id = AppliedPreset::key();
         let last: Option<AppliedPreset> = ui.data(|d| d.get_temp(amt_id));
         if let Some(last) = last.clone().filter(|last| last.is_current(&app.session)) {
             let spec = ControlSpec {
@@ -138,16 +180,24 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 track: Track::Plain,
             };
             let out = slider(ui, &spec, last.amount, true, None);
-            if let Some(v) = out.value
-                && app.run("edit.undo", json!({})).is_ok()
-            {
+            if let Some(v) = out.value {
+                let undone = (0..last.steps).take_while(|_| app.run("edit.undo", json!({})).is_ok()).count();
                 // Only replace the most recent preset; never undo intervening edits.
-                if app.run("preset.apply", json!({"id": &last.id, "amount": v})).is_ok() {
+                if undone == last.steps && app.run("preset.apply", json!({"id": &last.id, "amount": v, "balance": false})).is_ok() {
                     AppliedByPhoto::remember(ui.ctx(), &app.session, &last.id);
-                    ui.data_mut(|d| d.insert_temp(amt_id, AppliedPreset::new(&app.session, last.id, v)));
+                    let unbalanced = v > 0.0 && app.ui.settings.balance_presets_on();
+                    ui.data_mut(|d| d.insert_temp(amt_id, AppliedPreset { unbalanced, ..AppliedPreset::new(&app.session, last.id, v) }));
                 } else {
-                    let _ = app.run("edit.redo", json!({}));
+                    for _ in 0..undone {
+                        let _ = app.run("edit.redo", json!({}));
+                    }
                     ui.data_mut(|d| d.remove::<AppliedPreset>(amt_id));
+                }
+            } else if last.unbalanced && !ui.input(|i| i.pointer.any_down()) {
+                let ids = app.session.selected();
+                ui.data_mut(|d| d.insert_temp(amt_id, AppliedPreset { unbalanced: false, ..last.clone() }));
+                if let Err(e) = crate::balance::after_preset(app, &last.id, ids) {
+                    app.toast(ui.ctx(), e);
                 }
             }
             divider(ui);
@@ -465,6 +515,30 @@ mod tests {
 
         session.execute("develop.set", &json!({"values": {"light.exposure": 0.75}})).unwrap();
         assert!(!state.is_current(&session), "a newer edit owns the undo step");
+    }
+
+    #[test]
+    fn amount_slider_takes_back_every_step_of_a_balanced_preset() {
+        let (ctx, mut session) = (egui::Context::default(), lightcraft_engine::Session::with_demo());
+        let pid = "lc.golden-hour";
+        let ids: Vec<_> = session.visible_cloned().into_iter().take(2).collect();
+        session.execute("library.select", &json!({"ids": ids.iter().map(|i| i.0).collect::<Vec<_>>()})).unwrap();
+        session.execute("preset.apply", &json!({"id": pid})).unwrap();
+        let commits = session.commits();
+        ctx.data_mut(|d| d.insert_temp(AppliedPreset::key(), AppliedPreset::new(&session, pid.into(), 100.0)));
+        AppliedByPhoto::remember(&ctx, &session, pid);
+        let photos = ids.iter().map(|id| (*id, (*session.develop_of(*id).unwrap()).clone()));
+        let photos = photos.map(|(id, mut d)| {
+            d.light.exposure += 0.5;
+            (id, d)
+        });
+        let label = session.undo.last().unwrap().label.clone();
+        let photos = photos.collect();
+        lightcraft_engine::balance::recommit_preset(&mut session, &label, photos).unwrap();
+        rebased(&ctx, &session, pid, &ids, commits);
+        let last = ctx.data(|d| d.get_temp::<AppliedPreset>(AppliedPreset::key())).unwrap();
+        assert!(last.is_current(&session) && last.steps == 2, "{}", last.steps);
+        assert_eq!(AppliedByPhoto::of(&ctx, &session, Some(ids[0])).as_deref(), Some(pid), "the preset stays marked");
     }
 
     #[test]
