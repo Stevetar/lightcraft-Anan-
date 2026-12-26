@@ -164,3 +164,17 @@ fn a_preset_can_balance_in_the_same_undo_step() {
     assert_eq!((exposure(&s, 0), exposure(&s, 1)), (-2.0, -2.0));
     assert!(s.execute("preset.apply", &json!({"id": "lc.bw-high-contrast", "balance": 1})).is_err());
 }
+
+/// Two rooms, one dimmer than the other: both come up, and the dimmer one still looks dimmer.
+#[test]
+fn a_dimmer_scene_stays_dimmer() {
+    let after = [0.12, 0.3].map(|top| {
+        let (mut s, id) = photo(top, [1.0; 3], 0.0);
+        let before = look(&mut s, id).mean;
+        balance(&mut s);
+        (before, look(&mut s, id).mean)
+    });
+    let [(dim, dim_after), (lit, lit_after)] = after;
+    assert!(dim < lit && dim_after < lit_after, "{after:?}");
+    assert!(dim_after > dim && lit_after - dim_after < lit - dim, "far too dark is still brought up: {after:?}");
+}

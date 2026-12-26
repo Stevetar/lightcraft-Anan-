@@ -28,12 +28,20 @@ const WHITE_ROUNDS: usize = 4;
 const PASSES: usize = 4;
 /// How far from its target a measure may stay: about four 8-bit levels.
 const TOLERANCE: f64 = 0.015;
+/// The same for the mean brightness, whose target tells scenes apart by less than that.
+const MEAN_TOLERANCE: f64 = 0.006;
 /// A pixel darker than this (luminance, sRGB 0–1) is near black.
 const NEAR_BLACK: f64 = 0.06;
 /// A frame with more near black than this in its unedited look is a night frame.
 const NIGHT: f64 = 0.15;
 /// The darkest tenth of a night frame ends no lower than this: a dark sky keeps some light.
 const NIGHT_P10: f64 = 0.12;
+/// How bright a scene with no black in it is, on average, as shot, when it is lit like most.
+const SCENE: f64 = 0.505;
+/// How much of a scene's difference from that a balanced photo keeps, and the most it may differ: a frame far too dark
+/// is still brought up.
+const SCENE_KEEP: f64 = 0.3;
+const SCENE_REACH: (f64, f64) = (-0.06, 0.03);
 /// The most Shadows, the curve's Shadows and Blacks are raised to for it.
 const NIGHT_LIFT: (f64, f64, f64) = (100.0, 100.0, 60.0);
 /// A pixel lighter than this is glare: nearly white.
@@ -134,9 +142,13 @@ impl Measure {
     }
 
     /// The mean brightness a frame whose unedited look measures this should have: a frame of mostly dark sky stays
-    /// darker than one lit all over.
+    /// darker than one lit all over, and a scene shot darker than others stays somewhat darker (less so the more black
+    /// there is in it, which says that already). It depends on the unedited look alone, so balancing twice changes
+    /// nothing.
     fn target_mean(&self) -> f64 {
-        (0.68 - 0.65 * self.black).clamp(0.44, 0.65)
+        let lit = self.mean / (1.0 - self.black).max(0.1);
+        let scene = (SCENE_KEEP * (lit - SCENE)).clamp(SCENE_REACH.0, SCENE_REACH.1) * (1.0 - self.black / NIGHT).max(0.0);
+        (0.68 - 0.65 * self.black).clamp(0.38, 0.65) + scene
     }
 
     fn neutral_off(&self) -> bool {
@@ -247,7 +259,7 @@ impl Input {
                 over = over.min(ev);
             }
             let mut to = ev;
-            if (m.mean - target).abs() > TOLERANCE {
+            if (m.mean - target).abs() > MEAN_TOLERANCE {
                 // a stop moves a midtone by about 0.18 of the encoded range
                 to = (ev + ((target - m.mean) / 0.18).clamp(-1.5, 1.5)).clamp(ev.min(-EV_REACH), ev.max(EV_REACH));
             }

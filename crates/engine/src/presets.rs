@@ -522,6 +522,7 @@ pub const PROFILES: &[ProfileInfo] = &[
     ProfileInfo { id: "lc.vivid", name: "Vivid", group: "Basic" },
     ProfileInfo { id: "lc.landscape", name: "Landscape", group: "Basic" },
     ProfileInfo { id: "lc.portrait", name: "Portrait", group: "Basic" },
+    ProfileInfo { id: "lc.warm-rich", name: "Warm & Rich", group: "Basic" },
     ProfileInfo { id: "lc.mono", name: "Monochrome", group: "Basic" },
     ProfileInfo { id: "lc.film.warm-print", name: "Warm Print", group: "Film" },
     ProfileInfo { id: "lc.film.cool-fade", name: "Cool Fade", group: "Film" },
@@ -683,11 +684,12 @@ mod tests {
 
     #[test]
     fn every_profile_has_a_look_and_ids_are_unique() {
-        let looks = crate::pipeline::profiles::LOOK_IDS;
         let mut ids = std::collections::HashSet::new();
         for p in PROFILES {
             assert!(ids.insert(p.id), "{}", p.id);
-            assert!(p.id == "lc.color" || looks.contains(&p.id), "{} has no look", p.id);
+            let mut d = lightcraft_develop::DevelopSettings::default();
+            d.profile.id = p.id.into();
+            assert!(p.id == "lc.color" || *crate::pipeline::profiles::effective(&d) != d, "{} has no look", p.id);
         }
         assert!(PROFILES.len() >= 22);
         assert_eq!(profile_groups(), ["Basic", "Film", "Cinematic", "Muted", "B&W"]);

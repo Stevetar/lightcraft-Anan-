@@ -1,13 +1,16 @@
-//! Base rendering profiles, backed by `craft_develop::profiles`.
+//! Base rendering profiles, backed by `craft_develop::profiles`, and Warm & Rich, which is LightCraft's own.
 
 use std::borrow::Cow;
 
-use lightcraft_develop::DevelopSettings;
+use lightcraft_develop::{DevelopSettings, Hsl, MAX_POINT_COLORS, PointColor, Wheel};
 
-pub use craft_develop::profiles::LOOK_IDS;
+const WARM_RICH: &str = "lc.warm-rich";
 
 /// The settings the pipeline actually renders: user settings plus the profile's look.
 pub fn effective(s: &DevelopSettings) -> Cow<'_, DevelopSettings> {
+    if s.profile.id == WARM_RICH {
+        return warm_rich(s);
+    }
     let craft = crate::bridge::to_craft_settings(s);
     match craft_develop::profiles::effective(&craft) {
         Cow::Borrowed(_) => Cow::Borrowed(s),
@@ -16,5 +19,129 @@ pub fn effective(s: &DevelopSettings) -> Cow<'_, DevelopSettings> {
             crate::bridge::apply_craft_profile_fields(&mut out, &modified);
             Cow::Owned(out)
         }
+    }
+}
+
+/// Warm & Rich, for ceremonies: natural warm skin, saffron and gold that keep their colour in bright light, deep pink
+/// fabric, dark blue night skies. Greys and whites stay as they are; only deep shadows take a little blue.
+///
+/// Like the other looks these are offsets on the user's settings, scaled by the amount. They were tuned by hand and
+/// least squares to per-region colour averages (skin, saffron, gold, pink, sky…) of a photographer's own finished
+/// pictures, recorded in a behaviour specification by a separate observer; no picture or table of them is part of it.
+fn warm_rich(s: &DevelopSettings) -> Cow<'_, DevelopSettings> {
+    let k = (s.profile.amount / 100.0).clamp(0.0, 2.0);
+    if k == 0.0 {
+        return Cow::Borrowed(s);
+    }
+    let mut e = s.clone();
+    let add = |v: &mut f64, d: f64| *v = (*v + d * k).clamp(-100.0, 100.0);
+    add(&mut e.light.contrast, -10.0);
+    add(&mut e.curve.lights, 6.0);
+    let mix = |band: &mut Hsl, hue: f64, sat: f64, lum: f64| {
+        add(&mut band.hue, hue);
+        add(&mut band.sat, sat);
+        add(&mut band.lum, lum);
+    };
+    mix(&mut e.mixer.red, 10.0, 12.0, 24.0);
+    mix(&mut e.mixer.orange, 18.0, 14.0, 0.0);
+    mix(&mut e.mixer.yellow, 6.0, 0.0, 0.0);
+    mix(&mut e.mixer.green, 0.0, 6.0, 0.0);
+    mix(&mut e.mixer.magenta, 0.0, 24.0, -36.0);
+    add_wheel(&mut e.grading.shadows, 235.0, 8.0 * k);
+    // (each a wide range: a narrow one splits a fabric into patches)
+    let points = [
+        // bright saffron and gold: towards yellow, not peach
+        PointColor { lum: 0.84, chroma: 0.16, hue: 74.0, hue_shift: 20.0, sat_shift: 12.0, sat_range: 65.0, ..Default::default() },
+        // pink fabric: deeper
+        PointColor {
+            lum: 0.74,
+            chroma: 0.2,
+            hue: 2.0,
+            sat_shift: 24.0,
+            lum_shift: -14.0,
+            hue_range: 80.0,
+            sat_range: 100.0,
+            lum_range: 100.0,
+            ..Default::default()
+        },
+        // deep saffron: lighter
+        PointColor { lum: 0.5, chroma: 0.13, hue: 58.0, lum_shift: 30.0, hue_range: 40.0, sat_range: 60.0, lum_range: 40.0, ..Default::default() },
+        // skin: less pink
+        PointColor { lum: 0.77, chroma: 0.053, hue: 48.0, hue_shift: 6.0, sat_shift: -26.0, sat_range: 30.0, lum_range: 70.0, ..Default::default() },
+    ];
+    // the user's own samples come first and keep their numbers; past the limit the look goes without
+    let room = MAX_POINT_COLORS.saturating_sub(e.point_colors.len());
+    e.point_colors.extend(points.into_iter().take(room).map(|p| PointColor {
+        hue_shift: p.hue_shift * k,
+        sat_shift: p.sat_shift * k,
+        lum_shift: p.lum_shift * k,
+        ..p
+    }));
+    Cow::Owned(e)
+}
+
+/// Adds a tint to a colour-grading wheel as a colour vector, so it combines with the user's.
+fn add_wheel(w: &mut Wheel, hue: f64, sat: f64) {
+    let at = |h: f64, s: f64| (s * h.to_radians().cos(), s * h.to_radians().sin());
+    let ((ua, ub), (pa, pb)) = (at(w.hue, w.sat), at(hue, sat));
+    let (a, b) = (ua + pa, ub + pb);
+    w.sat = a.hypot(b).min(100.0);
+    if w.sat > 1e-9 {
+        w.hue = b.atan2(a).to_degrees().rem_euclid(360.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use lightcraft_raster::Rgb32f;
+
+    use super::*;
+    use crate::{RenderRequest, SourceInfo, render};
+
+    /// Hue (degrees) and chroma of a flat patch, on the colour wheel of its encoded values.
+    fn patch(linear: [f32; 3], id: &str) -> (f64, f64) {
+        let img = Arc::new(Rgb32f::from_fn(32, 32, |_, _| linear));
+        let mut s = DevelopSettings::default();
+        s.profile.id = id.into();
+        let out = render(&img, &SourceInfo::default(), &s, &RenderRequest::fit(32, 32)).image;
+        let [r, g, b, _] = out.data[16 * 32 + 16].map(f64::from);
+        let (x, y) = (r - (g + b) / 2.0, (g - b) * 3f64.sqrt() / 2.0);
+        (y.atan2(x).to_degrees(), x.hypot(y))
+    }
+
+    #[test]
+    fn warm_rich_warms_skin_without_saturating_it_and_deepens_pink() {
+        let (skin, pink) = ([0.55, 0.36, 0.27], [0.75, 0.16, 0.36]);
+        let (before, after) = (patch(skin, "lc.color"), patch(skin, WARM_RICH));
+        assert!(after.0 > before.0, "towards yellow: {before:?} → {after:?}");
+        assert!(after.1 < before.1 * 1.1, "never orange: {before:?} → {after:?}");
+        let (before, after) = (patch(pink, "lc.color"), patch(pink, WARM_RICH));
+        assert!(after.1 > before.1, "{before:?} → {after:?}");
+    }
+
+    #[test]
+    fn warm_rich_keeps_greys_and_whites_neutral() {
+        for v in [0.2, 0.5, 0.85] {
+            let c = patch([v; 3], WARM_RICH).1;
+            assert!(c <= patch([v; 3], "lc.color").1 + 1.5, "{v}: {c}");
+        }
+    }
+
+    #[test]
+    fn warm_rich_scales_with_its_amount_and_leaves_room_for_the_users_samples() {
+        let mut s = DevelopSettings::default();
+        assert!(matches!(effective(&s), Cow::Borrowed(_)), "photos without it render as they did");
+        s.profile.id = WARM_RICH.into();
+        s.point_colors = vec![PointColor { hue: 200.0, hue_shift: 10.0, ..Default::default() }; MAX_POINT_COLORS - 1];
+        let full = effective(&s).into_owned();
+        assert_eq!(full.point_colors.len(), MAX_POINT_COLORS);
+        assert_eq!(full.point_colors[..s.point_colors.len()], s.point_colors[..]);
+        s.profile.amount = 50.0;
+        let half = effective(&s).into_owned();
+        assert!(half.mixer.magenta.lum < 0.0 && half.mixer.magenta.lum > full.mixer.magenta.lum);
+        s.profile.amount = 0.0;
+        assert!(matches!(effective(&s), Cow::Borrowed(_)));
     }
 }

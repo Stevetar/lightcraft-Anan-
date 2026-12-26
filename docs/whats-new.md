@@ -2,6 +2,16 @@
 
 ## 2026-12-26
 
+### New profile: Warm & Rich
+- **Warm & Rich** (Profile menu ▸ Basic) is made for ceremonies: natural warm skin that is never too orange, saffron and gold that
+  keep their colour in bright light, deeper pink fabric and a dark blue night sky. Whites and greys stay neutral.
+- Nothing changes on photos that don't use it. Its Amount slider goes from 0 to 200. For scripts: `develop.profile {"id": "lc.warm-rich"}`.
+- A preset can name any built-in profile: in an `.xmp` preset, a profile (`crs:Look`) with the group `LightCraft` and the profile's name.
+
+### Balance Photo respects the scene
+- A scene shot darker than others now stays somewhat darker after balancing, and a bright one somewhat brighter. Frames that
+  are far too dark are still brought up.
+
 ### Presets balance each photo by themselves
 - Applying a preset now also balances every photo it goes on, as the Balance Photo button does: no second click. The preset
   shows at once and the balance follows in the background. Preset and balance are one undo step for each photo.
