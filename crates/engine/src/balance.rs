@@ -121,7 +121,16 @@ impl Measure {
         let tenth = lum.len() / 10;
         let p10 = *lum.select_nth_unstable_by(tenth, f64::total_cmp).1;
         let [r, g, b] = acc.map(|a| if count > 0.0 { a / count } else { 0.0 });
-        Measure { mean: sum / n, p10, black: black / n, blown: blown / n, glare: glare / n, neutral: count / n, red_blue: r - b, green: g - (r + b) / 2.0 }
+        Measure {
+            mean: sum / n,
+            p10,
+            black: black / n,
+            blown: blown / n,
+            glare: glare / n,
+            neutral: count / n,
+            red_blue: r - b,
+            green: g - (r + b) / 2.0,
+        }
     }
 
     /// The mean brightness a frame whose unedited look measures this should have: a frame of mostly dark sky stays

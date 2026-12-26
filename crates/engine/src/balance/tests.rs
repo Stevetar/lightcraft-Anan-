@@ -122,7 +122,7 @@ fn glare_is_pulled_back() {
     }
     s.media.insert_with_info(id, SourceLevel::Thumb, Arc::new(img), s.source_info(id));
     balance(&mut s);
-    let l = s.develop_of(id).unwrap().light.clone();
+    let l = s.develop_of(id).unwrap().light;
     assert!(l.highlights < 0.0 && l.whites < 0.0, "{l:?}");
 }
 

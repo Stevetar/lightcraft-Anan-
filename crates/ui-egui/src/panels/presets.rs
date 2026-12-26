@@ -101,13 +101,7 @@ impl AppliedByPhoto {
 
 /// The photos `preset` was given at commit `commits` are balanced now, an undo step for each: the slider and the marks
 /// go with the new steps.
-pub(crate) fn rebased(
-    ctx: &egui::Context,
-    session: &lightcraft_engine::Session,
-    preset: &str,
-    photos: &[lightcraft_catalog::PhotoId],
-    commits: u64,
-) {
+pub(crate) fn rebased(ctx: &egui::Context, session: &lightcraft_engine::Session, preset: &str, photos: &[lightcraft_catalog::PhotoId], commits: u64) {
     ctx.data_mut(|d| {
         if let Some(last) = d.get_temp::<AppliedPreset>(AppliedPreset::key()).filter(|l| l.commits == commits && l.id == preset) {
             let steps = (session.commits() - commits) as usize;

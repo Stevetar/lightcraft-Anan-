@@ -234,8 +234,7 @@ fn apply_after_preset(
     }
     let (n, skipped) = (done.settings.len(), done.skipped);
     let mut balanced: std::collections::HashMap<_, _> = done.settings.into_iter().map(|(id, _, d)| (id, d)).collect();
-    let photos: Vec<_> =
-        ids.iter().filter_map(|id| Some((*id, balanced.remove(id).or_else(|| s.develop_of(*id).map(|d| (*d).clone()))?))).collect();
+    let photos: Vec<_> = ids.iter().filter_map(|id| Some((*id, balanced.remove(id).or_else(|| s.develop_of(*id).map(|d| (*d).clone()))?))).collect();
     // through the command wrapper, so sidecars and the durable save follow as for any edit
     app.session
         .execute_fn("preset.apply", |s| {
