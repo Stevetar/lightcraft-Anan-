@@ -710,6 +710,35 @@ pub fn specs() -> Vec<CommandSpec> {
             Ok(first.unwrap_or_default())
         }),
         cmd!(
+            "develop.balance",
+            "Balance Photo",
+            ["Photo"],
+            None,
+            "{ids?} — give each selected photo its own Exposure and white balance (lower Highlights / Whites on frames with glare, higher Shadows / Blacks on night frames) on top of its look, so a set edited with one preset comes out even; one undo step per photo; photos that can't be read are skipped → {changed, skipped: [id]}",
+            has_selection,
+            |s, p| {
+                const C: &str = "develop.balance";
+                let (mut balanced, mut skipped, mut failed) = (Vec::new(), Vec::new(), None);
+                for id in s.targets(p)? {
+                    // a wrong id is a bad request, unlike a photo that can't be read just now
+                    if s.catalog.photo(id).is_none() {
+                        return Err(bad(C, format!("no such photo: {}", id.0)));
+                    }
+                    match crate::balance::Input::new(s, id).ok_or_else(|| "not a picture".to_string()).and_then(|i| i.run()) {
+                        Ok(d) => balanced.push((id, d)),
+                        Err(e) => {
+                            failed.get_or_insert(e);
+                            skipped.push(id.0);
+                        }
+                    }
+                }
+                if let (true, Some(e)) = (balanced.is_empty(), failed) {
+                    return Err(bad(C, e));
+                }
+                Ok(json!({"changed": crate::balance::commit(s, balanced)?, "skipped": skipped}))
+            }
+        ),
+        cmd!(
             "develop.wb",
             "White Balance",
             [],
@@ -1333,25 +1362,47 @@ pub fn specs() -> Vec<CommandSpec> {
             }
         ),
         // ---- presets
-        cmd!("preset.apply", "Apply Preset", [], None, "{id: presetId, amount?: 0..200 (percent), ids?}", has_selection, |s, p| {
-            let pid = str_param(p, "id").ok_or_else(|| bad("preset.apply", "missing id"))?;
-            let preset = s.presets.iter().find(|x| x.id == pid).cloned().ok_or_else(|| bad("preset.apply", format!("unknown preset `{pid}`")))?;
-            let amount = f64_or(p, "amount", 100.0).clamp(0.0, 200.0) / 100.0;
-            // `id` names the preset here: the photos are `ids`, else the selection
-            let ids = s.targets(&json!({"ids": p.get("ids")}))?;
-            let ops = ids
-                .iter()
-                .filter_map(|id| s.develop_of(*id).map(|d| (*id, d)))
-                .filter_map(|(id, _)| {
-                    // the same composition, white balance preparation and final scale as previews and import
-                    // (`Session::preset_applied`, issues #2159 and #2910)
-                    let next = s.preset_applied(id, &preset, amount)?;
-                    s.develop_op(id, next, &format!("Preset: {}", preset.name))
-                })
-                .collect::<Vec<_>>();
-            s.commit(&format!("Preset: {}", preset.name), Op::Batch { ops })?;
-            ok()
-        }),
+        cmd!(
+            "preset.apply",
+            "Apply Preset",
+            [],
+            None,
+            "{id: presetId, amount?: 0..200 (percent), ids?, balance?: bool} — `balance`: then balance each photo as develop.balance does, one undo step per photo for both; left out, the app follows its setting (it balances in the background and the reply has `balancing`: how many photos), and without the app nothing is balanced → {} or, balanced here, {balanced, skipped: [id] (they got the preset only)}",
+            has_selection,
+            |s, p| {
+                const C: &str = "preset.apply";
+                let pid = str_param(p, "id").ok_or_else(|| bad(C, "missing id"))?;
+                let preset = s.presets.iter().find(|x| x.id == pid).cloned().ok_or_else(|| bad(C, format!("unknown preset `{pid}`")))?;
+                let amount = f64_or(p, "amount", 100.0).clamp(0.0, 200.0) / 100.0;
+                let balance = match p.get("balance").filter(|v| !v.is_null()) {
+                    None => false,
+                    Some(v) => v.as_bool().ok_or_else(|| bad(C, "`balance` is true or false"))?,
+                };
+                let label = format!("Preset: {}", preset.name);
+                // `id` names the preset here: the photos are `ids`, else the selection
+                let ids = s.targets(&json!({"ids": p.get("ids")}))?;
+                // the same composition, white balance preparation and final scale as previews and import
+                // (`Session::preset_applied`, issues #2159 and #2910)
+                let looks: Vec<_> = ids.iter().filter_map(|id| Some((*id, s.preset_applied(*id, &preset, amount)?))).collect();
+                if balance {
+                    let (mut done, mut skipped) = (Vec::with_capacity(looks.len()), Vec::new());
+                    for (id, look) in looks {
+                        let input = crate::balance::Input::with(s, id, std::sync::Arc::new(look.clone()));
+                        let balanced = input.and_then(|i| i.run().ok());
+                        if balanced.is_none() {
+                            skipped.push(id.0);
+                        }
+                        done.push((id, balanced.unwrap_or(look)));
+                    }
+                    let balanced = done.len() - skipped.len();
+                    crate::balance::commit_preset(s, &label, done)?;
+                    return Ok(json!({"balanced": balanced, "skipped": skipped}));
+                }
+                let ops = looks.into_iter().filter_map(|(id, look)| s.develop_op(id, look, &label)).collect::<Vec<_>>();
+                s.commit(&label, Op::Batch { ops })?;
+                ok()
+            }
+        ),
         cmd!("preset.create", "Create Preset", ["Photo"], None, "{name, group?, groups?: [settingsGroup]}", has_active, |s, p| {
             let c = "preset.create";
             let id = active(s, c)?;

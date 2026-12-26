@@ -242,6 +242,12 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
     if id == "develop.auto" {
         return Some(crate::auto_settings::command(app, p));
     }
+    if id == "develop.balance" {
+        return Some(crate::balance::command(app, p));
+    }
+    if id == "preset.apply" {
+        return crate::balance::preset(app, p);
+    }
     if id == "photo.reload" {
         // the files are read in the background (a raw's decode takes a second or more)
         return crate::reload::command(app, p);
@@ -462,6 +468,12 @@ fn ui_commands_2(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
             app.ui.settings.reduce_motion = if follow == Some(true) { None } else { Some(on.unwrap_or(!app.reduce_motion())) };
             Ok(json!({"on": app.reduce_motion(), "followsSystem": app.ui.settings.reduce_motion.is_none()}))
         }
+        "view.essentials" => bool_param(id, p, "on").map(|on| {
+            // {on?}; no params toggles ([`crate::essentials`])
+            let on = on.unwrap_or(!app.ui.settings.essentials_on());
+            app.ui.settings.essentials = Some(on);
+            json!({"on": on})
+        }),
         "view.faceBoxes" => {
             app.ui.face_boxes = p.get("show").and_then(Value::as_bool).unwrap_or(!app.ui.face_boxes);
             Ok(json!({"show": app.ui.face_boxes}))

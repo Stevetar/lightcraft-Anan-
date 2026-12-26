@@ -57,6 +57,9 @@ impl Scope {
 /// The most photos prepared ahead of the one on screen.
 pub const MAX_AHEAD: u8 = 20;
 
+/// The most photos a light session renders ahead while browsing ([`PrepSettings::light`]).
+const LIGHT_AHEAD: u8 = 2;
+
 /// What one mode prepares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -139,6 +142,18 @@ impl PrepSettings {
         if p.scope == Scope::OnScreen { 0 } else { usize::from(p.eye_ahead) }
     }
 
+    /// These settings cut down to what a light session may prepare ([`PrepState::light`]): no
+    /// whole-view builds, and only the very next photos. What is already lower, or off, stays so.
+    pub fn light(mut self) -> Self {
+        for m in [&mut self.culling, &mut self.library] {
+            m.previews = false;
+            m.ahead = m.ahead.min(LIGHT_AHEAD);
+            m.eye_ahead = m.eye_ahead.min(LIGHT_AHEAD);
+        }
+        self.develop.ahead = self.develop.ahead.min(1);
+        self
+    }
+
     /// The scope that applies in `mode`.
     pub fn scope(&self, mode: Mode) -> Scope {
         match mode {
@@ -212,6 +227,9 @@ pub struct PrepState {
     pub app: PrepSettings,
     /// This library's own (`None`: it uses the app-wide ones).
     pub library: Option<PrepSettings>,
+    /// Prepare as little as possible, whatever the settings say ([`PrepSettings::light`]; the
+    /// desktop app's Essentials mode). Set by the frontend, not saved here.
+    pub light: bool,
     /// The background build this preparation started.
     build: Option<Arc<PreviewBuild>>,
     /// The view (its signature) whose build was started, or that the user stopped.
@@ -238,7 +256,8 @@ impl std::fmt::Debug for PrepState {
 impl PrepState {
     /// The settings in use.
     pub fn settings(&self) -> PrepSettings {
-        self.library.unwrap_or(self.app)
+        let set = self.library.unwrap_or(self.app);
+        if self.light { set.light() } else { set }
     }
 }
 
@@ -495,6 +514,18 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_light_session_prepares_less_and_never_more() {
+        let own = PrepSettings { library: ModePrep { previews: false, ahead: 0, ..Default::default() }, ..Default::default() };
+        let mut state = PrepState { app: own, light: true, ..Default::default() };
+        let light = state.settings();
+        assert!(!light.culling.previews, "no whole-view build");
+        assert!(light.culling.ahead < own.culling.ahead && light.develop.ahead < own.develop.ahead);
+        assert_eq!(light.library.ahead, 0, "what was off stays off");
+        state.light = false;
+        assert_eq!(state.settings(), own, "the user's settings are untouched");
+    }
 
     #[test]
     fn a_patch_changes_only_what_it_names_and_is_kept_in_range() {

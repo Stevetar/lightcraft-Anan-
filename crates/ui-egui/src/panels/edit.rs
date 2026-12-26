@@ -99,6 +99,13 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
             let _ = app.run("develop.hdr", json!({"enabled": !d.hdr.enabled}));
         }
         reset_clicked = clicks.reset;
+        ui.add_space(6.0);
+        let tip = "Give each selected photo its own exposure and white balance, and keep the rest of its look";
+        if text_button(ui, "balance", crate::i18n::tr("Balance Photo"), false).on_hover_text(crate::i18n::tr(tip)).clicked()
+            && let Err(e) = app.run("develop.balance", json!({}))
+        {
+            app.toast(ui.ctx(), e);
+        }
     });
     if let Some(why) = &preview_only {
         let reload = egui::Frame::NONE
@@ -172,6 +179,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     }
     divider(ui);
 
+    // Essentials mode leaves out the rarely used sections, never one this photo has edits in
+    let essentials = app.ui.settings.essentials_on();
     section(app, ui, &d, "light", "Light", |app, ui, d| {
         hdr_row(app, ui, d, id);
         for c in ["light.exposure", "light.contrast", "light.highlights", "light.shadows", "light.whites", "light.blacks"] {
@@ -387,21 +396,25 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
         }
         ui.add_space(8.0);
     });
-    section(app, ui, &d, "lensBlur", "Lens Blur", |app, ui, d| {
-        lens_blur(app, ui, d);
-        ui.add_space(8.0);
-    });
-    // Lightroom Classic's Calibration panel (the cloud app hides it): last, like there.
-    section(app, ui, &d, "calibration", "Calibration", |app, ui, d| {
-        sub_title(ui, crate::i18n::tr("Shadows"));
-        control(app, ui, d, "calibration.shadowsTint", true);
-        for (title, k) in [("Red Primary", "red"), ("Green Primary", "green"), ("Blue Primary", "blue")] {
-            sub_title(ui, title);
-            control(app, ui, d, &format!("calibration.{k}Hue"), true);
-            control(app, ui, d, &format!("calibration.{k}Sat"), true);
-        }
-        ui.add_space(8.0);
-    });
+    if !essentials || d.lens_blur != Default::default() {
+        section(app, ui, &d, "lensBlur", "Lens Blur", |app, ui, d| {
+            lens_blur(app, ui, d);
+            ui.add_space(8.0);
+        });
+    }
+    if !essentials || d.calibration != Default::default() {
+        // Lightroom Classic's Calibration panel (the cloud app hides it): last, like there.
+        section(app, ui, &d, "calibration", "Calibration", |app, ui, d| {
+            sub_title(ui, crate::i18n::tr("Shadows"));
+            control(app, ui, d, "calibration.shadowsTint", true);
+            for (title, k) in [("Red Primary", "red"), ("Green Primary", "green"), ("Blue Primary", "blue")] {
+                sub_title(ui, title);
+                control(app, ui, d, &format!("calibration.{k}Hue"), true);
+                control(app, ui, d, &format!("calibration.{k}Sat"), true);
+            }
+            ui.add_space(8.0);
+        });
+    }
     ui.add_space(40.0);
     // A pending numeric edit commits on blur before the explicit Reset takes precedence.
     if reset_clicked {

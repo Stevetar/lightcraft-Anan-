@@ -201,8 +201,8 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
         tool(
             "apply_preset",
             "Apply preset",
-            "Apply a develop preset (ids from cmd_presets_list) to the selection or `ids`, at `amount` percent (0..200, default 100).",
-            json!({"preset": {"type": "string", "description": "Preset id"}, "amount": {"type": "number"}, "ids": ids_schema("Photo ids (default: selection)")}),
+            "Apply a develop preset (ids from cmd_presets_list) to the selection or `ids`, at `amount` percent (0..200, default 100). `balance: true` also gives each photo its own exposure and white balance.",
+            json!({"preset": {"type": "string", "description": "Preset id"}, "amount": {"type": "number"}, "balance": {"type": "boolean", "description": "Balance each photo after the preset (default: the app's setting)"}, "ids": ids_schema("Photo ids (default: selection)")}),
             &["preset"],
         ),
         tool(
@@ -744,7 +744,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
         }
         "apply_preset" => match s("preset").or(s("id")) {
             Some(p) => {
-                let mut params = obj(args, &["amount", "ids"]);
+                let mut params = obj(args, &["amount", "ids", "balance"]);
                 params["id"] = json!(p);
                 ToolResult::from(exec(b, "preset.apply", params))
             }
