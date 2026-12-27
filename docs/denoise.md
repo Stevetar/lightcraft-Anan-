@@ -1,7 +1,7 @@
 # AI Denoise
 
 Edit ▸ Detail ▸ **AI Denoise** is a per-photo switch above **Amount** (0–100).
-Turning it on starts at 50, or preserves an already positive Amount. Turning it off
+Turning it on starts at 75, or preserves an already positive Amount. Turning it off
 preserves Amount and mixes none of the cleaned picture. It affects only the requesting
 photo, independently of Auto Sync, and is undoable. Manual luminance and colour noise
 reduction remain separate controls.
