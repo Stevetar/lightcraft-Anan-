@@ -1,5 +1,22 @@
 # What's new in LightCraft
 
+## 2026-12-28
+
+### Balance Photo: people first, white stays white
+- With the face detector installed (Settings ▸ Faces, 232 KB), a frame whose face is too dark is brightened for the face, and a
+  bright wall or window behind the person no longer holds it back. Without the detector the frame is judged as a whole.
+- Frames with much white in them (cloth, walls, sky) end brighter; gold, offerings and dim interiors stay calmer.
+- Glare is recognised in the unedited photo, so more such frames have Highlights and Whites lowered, all by the same amount. Other
+  frames keep the preset's Highlights and Whites.
+- White balance no longer goes all the way to a clinical white under warm light. Balancing a photo again changes nothing.
+
+### Warm & Rich: calmer skin
+- Reds and oranges are less saturated, so skin in warm light no longer turns orange. **Photos already using the profile change
+  slightly**; pink and gold keep nearly the same depth.
+
+### AI Denoise starts at 75
+- Turning AI Denoise on for the first time uses an amount of 75 instead of 50. Photos that have an amount keep it.
+
 ## 2026-12-26
 
 ### New profile: Warm & Rich

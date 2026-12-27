@@ -178,3 +178,58 @@ fn a_dimmer_scene_stays_dimmer() {
     assert!(dim < lit && dim_after < lit_after, "{after:?}");
     assert!(dim_after > dim && lit_after - dim_after < lit - dim, "far too dark is still brought up: {after:?}");
 }
+
+/// A photo made of `px` (column, row of 96 × 64, scene linear), balanced: its settings and look, the face at `face`.
+fn balanced(px: impl Fn(usize, usize) -> [f32; 3], preset: &serde_json::Value, face: Option<[f32; 4]>) -> (DevelopSettings, Measure, f64) {
+    let (mut s, id) = photo(0.3, [1.0; 3], 0.0);
+    let mut img = lightcraft_raster::Rgb32f::new(96, 64);
+    for (i, p) in img.data.iter_mut().enumerate() {
+        *p = px(i % 96, i / 96);
+    }
+    s.media.insert_with_info(id, SourceLevel::Thumb, Arc::new(img), s.source_info(id));
+    for (control, value) in preset.as_object().unwrap() {
+        s.execute("develop.set", &json!({"control": control, "value": value})).unwrap();
+    }
+    let input = |s: &mut Session| Input { face, ..Input::new(s, id).unwrap() };
+    let settings = input(&mut s).run().unwrap();
+    let img = input(&mut s).render(&settings).unwrap();
+    (settings, Measure::of(&img), face.and_then(|f| face_brightness(&img, f)).unwrap_or_default())
+}
+
+/// A person in the shade against a bright wall: the face comes up, though the wall has little to spare.
+#[test]
+fn a_dark_face_before_a_white_wall_is_lifted() {
+    let scene = |x: usize, y: usize| if (30..66).contains(&x) && y >= 12 { [0.05, 0.035, 0.025] } else { [0.45; 3] };
+    let face = [0.4, 0.3, 0.6, 0.7];
+    let (_, frame, _) = balanced(scene, &json!({}), None);
+    let (_, lifted, light) = balanced(scene, &json!({}), Some(face));
+    assert!(lifted.mean > frame.mean, "{frame:?} → {lifted:?}");
+    assert!(light < FACE, "the face still says it is dark, so it is not overdone: {light}");
+}
+
+/// White cloth ends brighter than gold: white is to look white, gold is not to be washed out.
+#[test]
+fn a_white_scene_ends_brighter_than_a_golden_one() {
+    let shade = |x: usize| 0.1 + 0.25 * x as f32 / 96.0;
+    let (_, white, _) = balanced(|x, _| [shade(x); 3], &json!({}), None);
+    let (_, gold, _) = balanced(|x, _| [1.1, 0.75, 0.2].map(|c| c * shade(x)), &json!({}), None);
+    assert!(white.mean > gold.mean, "{white:?} {gold:?}");
+}
+
+/// Highlights go down where there is glare, and nowhere else does the balance touch what a preset set.
+#[test]
+fn only_glare_changes_a_presets_highlights() {
+    let preset = json!({"light.highlights": -30.0, "light.whites": -10.0});
+    let shade = |x: usize| 0.05 + 0.1 * x as f32 / 96.0;
+    let (calm, _, _) = balanced(|x, _| [shade(x); 3], &preset, None);
+    let (glare, _, _) = balanced(|x, y| [if y < 10 { 0.75 } else { shade(x) }; 3], &preset, None);
+    assert_eq!((calm.light.highlights, calm.light.whites), (-30.0, -10.0));
+    assert!(glare.light.highlights < -30.0 && glare.light.whites < -10.0, "{:?}", glare.light);
+}
+
+/// Warm light on white cloth: the picture cools, but not all the way to a clinical white.
+#[test]
+fn warm_light_keeps_some_of_its_warmth() {
+    let (d, after, _) = balanced(|x, _| [1.06, 1.0, 0.9].map(|c| c * (0.1 + 0.4 * x as f32 / 96.0)), &json!({}), None);
+    assert!(d.wb.temp < 5200.0 && after.red_blue > NEUTRAL.0, "{:?} {after:?}", d.wb);
+}

@@ -5,14 +5,17 @@
 //!
 //! The rendered picture is what is measured, at thumbnail size: the settings move until its mean brightness, the
 //! colour of its bright near-neutral pixels, its nearly white part and (at night) its darkest tenth are where they
-//! belong. A photo that is there already is left alone.
+//! belong. When the face detector is installed, a dark face raises the frame. A photo that is there already is left alone.
 
 use std::sync::Arc;
 
 use lightcraft_catalog::{Op, PhotoId};
 use lightcraft_develop::{DevelopSettings, Treatment, WbMode};
+use lightcraft_faces::yunet::{Detector, Options};
+use lightcraft_pipeline::RenderRequest;
 use lightcraft_raster::Rgba8;
 
+use crate::cmd::face_detect::detector;
 use crate::media::{RenderJob, SourceRef};
 use crate::{Result, Session};
 
@@ -36,26 +39,48 @@ const NEAR_BLACK: f64 = 0.06;
 const NIGHT: f64 = 0.15;
 /// The darkest tenth of a night frame ends no lower than this: a dark sky keeps some light.
 const NIGHT_P10: f64 = 0.12;
-/// How bright a scene with no black in it is, on average, as shot, when it is lit like most.
-const SCENE: f64 = 0.505;
-/// How much of a scene's difference from that a balanced photo keeps, and the most it may differ: a frame far too dark
-/// is still brought up.
-const SCENE_KEEP: f64 = 0.3;
-const SCENE_REACH: (f64, f64) = (-0.06, 0.03);
+/// A frame with less near black than this is a day frame; between the two it is some of each.
+const DAY: f64 = 0.05;
+/// How bright a balanced day frame is with nothing white in it (gold, wood, offerings), and how much brighter one with
+/// `WHITE_FULL` of it white is: white cloth, walls and sky are to look white, not grey.
+const CALM: f64 = 0.58;
+const WHITE_KEEP: f64 = 0.14;
+const WHITE_FULL: f64 = 0.55;
+/// How bright most scenes are as shot, how much of a scene's difference from that a balanced photo keeps, and the most
+/// it may differ: a frame far too dark is still brought up.
+const SCENE: f64 = 0.45;
+const SCENE_KEEP: f64 = 0.2;
+const SCENE_REACH: (f64, f64) = (-0.06, 0.05);
+/// How bright a face should be, how much of what it lacks moves the whole frame, and the most it may move it by.
+const FACE: f64 = 0.65;
+const FACE_PULL: f64 = 0.45;
+const FACE_REACH: (f64, f64) = (-0.08, 0.12);
+/// Long edge of the render faces are looked for in, and how wide a face must be (of the frame) to count.
+const FACE_EDGE: usize = 640;
+const FACE_MIN: f32 = 0.04;
 /// The most Shadows, the curve's Shadows and Blacks are raised to for it.
 const NIGHT_LIFT: (f64, f64, f64) = (100.0, 100.0, 60.0);
-/// A pixel lighter than this is glare: nearly white.
-const GLARE: f64 = 0.9;
+/// A pixel lighter than this in the unedited look is glare: nearly white before anything brightens it.
+const GLARE: f64 = 0.8;
 /// The part of the frame that may be.
-const GLARE_MAX: f64 = 0.08;
+const GLARE_MAX: f64 = 0.045;
+/// Where Highlights and Whites go (at least) for a frame with more.
+const GLARE_LIGHT: (f64, f64) = (-65.0, -20.0);
 /// A pixel with a channel above this is blown.
 const BLOWN: f64 = 0.985;
 /// The part of the frame a brighter exposure may blow: a white sky keeps its clouds, a bright shirt its folds.
 const BLOWN_MAX: f64 = 0.18;
+/// The same behind a face, which comes first: the wall behind a person may go white.
+const BLOWN_BEHIND: f64 = 0.6;
 /// Red minus blue, and green against both, of bright neutral pixels: a slightly cool, clean white.
 const NEUTRAL: (f64, f64) = (-0.07, 0.0);
 /// The part of the frame such pixels must cover to say anything about the light.
 const NEUTRAL_MIN: f64 = 0.03;
+/// Bright neutrals ask for a white that looks cold on skin and gold. A photo they would cool ends half way between that
+/// and this much (mired) cooler than as shot, which keeps some of the light's own warmth and neighbours alike.
+const COOLER: f64 = 20.0;
+/// A white balance this close (mired, tint) to where it belongs stays.
+const WB_TOLERANCE: (f64, f64) = (3.0, 1.5);
 /// The furthest from the as-shot white balance a photo is taken (mired, tint): a frame of gold and saffron with few
 /// real neutrals stays warm.
 const WB_REACH: (f64, f64) = (60.0, 20.0);
@@ -141,14 +166,16 @@ impl Measure {
         }
     }
 
-    /// The mean brightness a frame whose unedited look measures this should have: a frame of mostly dark sky stays
-    /// darker than one lit all over, and a scene shot darker than others stays somewhat darker (less so the more black
-    /// there is in it, which says that already). It depends on the unedited look alone, so balancing twice changes
-    /// nothing.
+    /// The mean brightness a frame whose unedited look measures this should have. By day the more white there is in it
+    /// the brighter, and a scene shot darker than others stays somewhat darker; a frame of mostly dark sky stays darker
+    /// than one lit all over. It depends on the unedited look alone, so balancing twice changes nothing.
     fn target_mean(&self) -> f64 {
-        let lit = self.mean / (1.0 - self.black).max(0.1);
-        let scene = (SCENE_KEEP * (lit - SCENE)).clamp(SCENE_REACH.0, SCENE_REACH.1) * (1.0 - self.black / NIGHT).max(0.0);
-        (0.68 - 0.65 * self.black).clamp(0.38, 0.65) + scene
+        let day = CALM
+            + WHITE_KEEP * (self.neutral / WHITE_FULL).min(1.0)
+            + (SCENE_KEEP * (self.mean - SCENE)).clamp(SCENE_REACH.0, SCENE_REACH.1);
+        let night = (0.68 - 0.65 * self.black).clamp(0.38, 0.65);
+        let dark = ((self.black - DAY) / (NIGHT - DAY)).clamp(0.0, 1.0);
+        day + (night - day) * dark
     }
 
     fn neutral_off(&self) -> bool {
@@ -163,9 +190,30 @@ pub struct Input {
     pub settings: Arc<DevelopSettings>,
     unedited: DevelopSettings,
     job: RenderJob,
+    /// Finds the faces, when the user has downloaded it.
+    detector: Option<Arc<Detector>>,
+    /// The largest face, as fractions of the picture.
+    face: Option<[f32; 4]>,
 }
 
-/// The white balance the picture has now, and how far it may go.
+/// The brightness of the middle of a face (`face` is x0, y0, x1, y1 as fractions of the picture), without hair and
+/// what is around it.
+fn face_brightness(img: &Rgba8, [x0, y0, x1, y1]: [f32; 4]) -> Option<f64> {
+    let span = |a: f32, b: f32, lo: f32, hi: f32, n: usize| {
+        let at = |f: f32| (((a + (b - a) * f) * n as f32).max(0.0) as usize).min(n);
+        at(lo)..(at(hi) + 1).min(n)
+    };
+    let columns = span(x0, x1, 0.25, 0.75, img.width);
+    let mut lum: Vec<f64> = span(y0, y1, 0.3, 0.75, img.height)
+        .filter_map(|y| img.data.get(y * img.width + columns.start..y * img.width + columns.end))
+        .flatten()
+        .map(|p| luminance(rgb(p)))
+        .collect();
+    let middle = lum.len() / 2;
+    (!lum.is_empty()).then(|| *lum.select_nth_unstable_by(middle, f64::total_cmp).1)
+}
+
+/// The white balance as shot, and how far from it the picture may go.
 struct Wb {
     info: lightcraft_pipeline::SourceInfo,
     mired: (f64, f64),
@@ -173,12 +221,10 @@ struct Wb {
 }
 
 impl Wb {
-    fn new(info: lightcraft_pipeline::SourceInfo, s: &DevelopSettings) -> Wb {
-        let (temp, tint) = lightcraft_pipeline::auto::current_wb(&info, s);
-        let (now, shot) = (1e6 / temp.max(1.0), 1e6 / info.as_shot_temp.max(1.0));
-        // (a photo already further out than that keeps what it has, so balancing twice changes nothing)
-        let reach = |shot: f64, r: f64, now: f64| ((shot - r).min(now), (shot + r).max(now));
-        Wb { mired: reach(shot, WB_REACH.0, now), tint: reach(info.as_shot_tint, WB_REACH.1, tint), info }
+    fn new(info: lightcraft_pipeline::SourceInfo) -> Wb {
+        let shot = 1e6 / info.as_shot_temp.max(1.0);
+        let around = |v: f64, r: f64| (v - r, v + r);
+        Wb { mired: around(shot, WB_REACH.0), tint: around(info.as_shot_tint, WB_REACH.1), info }
     }
 
     fn get(&self, s: &DevelopSettings) -> (f64, f64) {
@@ -205,7 +251,7 @@ impl Input {
         let photo = s.catalog.photo(id).filter(|p| !p.is_video())?.clone();
         let mut job = s.variant_job(id, &settings, EDGE)?;
         job.cache = None;
-        Some(Input { id, unedited: s.before_settings(&photo), settings, job })
+        Some(Input { id, unedited: s.before_settings(&photo), settings, job, detector: detector(s).ok(), face: None })
     }
 
     fn render(&mut self, s: &DevelopSettings) -> std::result::Result<Rgba8, String> {
@@ -218,17 +264,39 @@ impl Input {
         r.rendered.map(|r| r.image)
     }
 
+    /// The largest face in the photo. (Looked for in the unedited look, so balancing twice changes nothing.)
+    fn find_face(&mut self) -> Option<[f32; 4]> {
+        let detector = self.detector.take()?;
+        let small = std::mem::replace(&mut self.job.request, RenderRequest { apply_crop: true, ..RenderRequest::fit(FACE_EDGE, FACE_EDGE) });
+        let unedited = self.unedited.clone();
+        let img = self.render(&unedited);
+        self.job.request = small;
+        let img = img.ok()?;
+        let rgb: Vec<u8> = img.data.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let faces = detector.detect(&rgb, img.width, img.height, &Options::default()).ok()?;
+        let wide = |f: &[f32; 4]| f[2] - f[0];
+        faces.iter().map(|f| [f.x0, f.y0, f.x1, f.y1]).filter(|f| wide(f) >= FACE_MIN).max_by(|a, b| wide(a).total_cmp(&wide(b)))
+    }
+
     /// The photo's settings balanced (its own when it needs nothing). An error: it can't be read or rendered.
     pub fn run(mut self) -> std::result::Result<DevelopSettings, String> {
         let mut s = (*self.settings).clone();
         let mut img = self.render(&s)?;
         let unedited = self.unedited.clone();
         let base = Measure::of(&self.render(&unedited)?);
+        if self.face.is_none() {
+            self.face = self.find_face();
+        }
+        if base.glare > GLARE_MAX {
+            let l = &mut s.light;
+            (l.highlights, l.whites) = (l.highlights.min(GLARE_LIGHT.0), l.whites.min(GLARE_LIGHT.1));
+            img = self.render(&s)?;
+        }
         let info = match &self.job.source {
             SourceRef::Loaded(l) => l.info_or(self.job.info.clone()),
             _ => self.job.info.clone(),
         };
-        let wb = (s.treatment == Treatment::Color).then(|| Wb::new(info, &s));
+        let wb = (s.treatment == Treatment::Color).then(|| Wb::new(info));
         // brightness decides which pixels are bright neutrals, and the white balance moves the brightness a little
         for _ in 0..PASSES {
             let before = s.clone();
@@ -243,17 +311,21 @@ impl Input {
         Ok(s)
     }
 
-    /// Moves Exposure to the mean brightness a frame like `base` should have, then pulls glare back and lifts a night
-    /// sky. `img` is `s` rendered, before and after.
+    /// Moves Exposure to the mean brightness a frame like `base` should have, brighter when the face in it is darker than
+    /// a face should be (a white wall behind doesn't hold it down), then lifts a night sky. `img` is `s` rendered, before and after.
     fn balance_tone(&mut self, s: &mut DevelopSettings, img: &mut Rgba8, base: &Measure) -> std::result::Result<(), String> {
         let (target, night) = (base.target_mean(), base.black > NIGHT);
-        // the highest exposure known not to blow too much, and the lowest known to
-        let (mut fine, mut over) = (s.light.exposure, f64::INFINITY);
+        let most_blown = if self.face.is_some() { BLOWN_BEHIND } else { BLOWN_MAX };
+        // the highest exposure known not to blow too much (or the photo's own), and the lowest known to: a cooler white
+        // balance can blow what was fine before it
+        let (mut fine, mut over) = (s.light.exposure.min(self.settings.light.exposure), f64::INFINITY);
         for _ in 0..ROUNDS {
             let m = Measure::of(img);
             let before = s.clone();
             let ev = s.light.exposure;
-            if m.blown <= BLOWN_MAX {
+            let face = self.face.and_then(|f| face_brightness(img, f));
+            let target = target + face.map_or(0.0, |f| FACE_PULL * (FACE - f).clamp(FACE_REACH.0, FACE_REACH.1));
+            if m.blown <= most_blown {
                 fine = fine.max(ev);
             } else if ev > fine {
                 over = over.min(ev);
@@ -263,7 +335,7 @@ impl Input {
                 // a stop moves a midtone by about 0.18 of the encoded range
                 to = (ev + ((target - m.mean) / 0.18).clamp(-1.5, 1.5)).clamp(ev.min(-EV_REACH), ev.max(EV_REACH));
             }
-            if to > ev && m.blown > 0.9 * BLOWN_MAX {
+            if to > ev && m.blown > 0.9 * most_blown {
                 to = ev;
             }
             if to >= over {
@@ -271,13 +343,8 @@ impl Input {
             }
             s.light.exposure = (to * 100.0).round() / 100.0;
             // (the ends of the range are judged near the final brightness only)
-            if (to - ev).abs() < 0.25 {
-                if m.glare > GLARE_MAX {
-                    pull(s, m.glare - GLARE_MAX);
-                }
-                if night && m.p10 < NIGHT_P10 - TOLERANCE {
-                    lift(s, NIGHT_P10 - m.p10);
-                }
+            if (to - ev).abs() < 0.25 && night && m.p10 < NIGHT_P10 - TOLERANCE {
+                lift(s, NIGHT_P10 - m.p10);
             }
             if *s == before {
                 break;
@@ -290,18 +357,24 @@ impl Input {
     /// Moves temperature and tint until the bright neutral pixels have their colour. Which pixels those are is judged
     /// once, under the light the camera saw: judged under the changing balance, cream walls and skin turn neutral as
     /// the picture cools and pull it further still.
-    fn balance_white(&mut self, s: &mut DevelopSettings, wb: &Wb, img: &mut Rgba8) -> std::result::Result<(), String> {
-        let mut shot = s.clone();
-        wb.set(&mut shot, 1e6 / wb.info.as_shot_temp.max(1.0), wb.info.as_shot_tint);
-        let chosen: Vec<bool> = self.render(&shot)?.data.iter().map(|p| is_neutral(rgb(p))).collect();
+    fn balance_white(&mut self, photo: &mut DevelopSettings, wb: &Wb, img: &mut Rgba8) -> std::result::Result<(), String> {
+        // (and solved from there each time, so the answer doesn't depend on the balance the photo has)
+        let mut s = photo.clone();
+        let shot_mired = 1e6 / wb.info.as_shot_temp.max(1.0);
+        wb.set(&mut s, shot_mired, wb.info.as_shot_tint);
+        let mut shot = self.render(&s)?;
+        let chosen: Vec<bool> = shot.data.iter().map(|p| is_neutral(rgb(p))).collect();
         let on = |i: &Rgba8| Measure::with_neutrals(i, |k, _| chosen.get(k).copied().unwrap_or(false));
+        if on(&shot).neutral < NEUTRAL_MIN {
+            return Ok(());
+        }
         for _ in 0..WHITE_ROUNDS {
-            let now = on(img);
+            let now = on(&shot);
             if !now.neutral_off() {
                 break;
             }
             // how much each control moves those very pixels is tried first, then the two are solved together
-            let (mired, tint) = wb.get(s);
+            let (mired, tint) = wb.get(&s);
             // towards the middle of the reach, so the trial is never clamped away
             let probe = |v: f64, (lo, hi): (f64, f64), by: f64| if v > (lo + hi) / 2.0 { -by } else { by };
             let (dm, dt) = (probe(mired, wb.mired, 15.0), probe(tint, wb.tint, 10.0));
@@ -319,11 +392,18 @@ impl Input {
                 break;
             }
             let before = s.clone();
-            wb.set(s, mired + (er * gt - rt * eg) / det, tint + (rm * eg - er * gm) / det);
-            if *s == before {
+            wb.set(&mut s, mired + (er * gt - rt * eg) / det, tint + (rm * eg - er * gm) / det);
+            if s == before {
                 break;
             }
-            *img = self.render(s)?;
+            shot = self.render(&s)?;
+        }
+        let (now, solved) = (wb.get(photo), wb.get(&s));
+        let cools = ((solved.0 - shot_mired) / (COOLER / 2.0) + 1.0).clamp(0.0, 1.0);
+        let mired = solved.0 + cools * (shot_mired + COOLER - solved.0) / 2.0;
+        if (mired - now.0).abs() > WB_TOLERANCE.0 || (solved.1 - now.1).abs() > WB_TOLERANCE.1 {
+            wb.set(photo, mired, solved.1);
+            *img = self.render(photo)?;
         }
         Ok(())
     }
@@ -339,13 +419,6 @@ fn lift(s: &mut DevelopSettings, short: f64) {
             break;
         }
     }
-}
-
-/// Lowers Highlights, and Whites about a third as far, for glare `excess` over what a frame may have.
-fn pull(s: &mut DevelopSettings, excess: f64) {
-    let l = &mut s.light;
-    l.highlights = (l.highlights - (excess * 300.0).round().max(5.0)).max(l.highlights.min(-100.0));
-    l.whites = l.whites.min((l.highlights * 0.35).round());
 }
 
 /// Applies balanced settings, one undo step for each photo that changed. How many did.

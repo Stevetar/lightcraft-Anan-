@@ -714,7 +714,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Balance Photo",
             ["Photo"],
             None,
-            "{ids?} — give each selected photo its own Exposure and white balance (lower Highlights / Whites on frames with glare, higher Shadows / Blacks on night frames) on top of its look, so a set edited with one preset comes out even; one undo step per photo; photos that can't be read are skipped → {changed, skipped: [id]}",
+            "{ids?} — give each selected photo its own Exposure and white balance (lower Highlights / Whites on frames with glare, higher Shadows / Blacks on night frames; a dark face raises the frame when the face detector is installed) on top of its look, so a set edited with one preset comes out even; one undo step per photo; photos that can't be read are skipped → {changed, skipped: [id]}",
             has_selection,
             |s, p| {
                 const C: &str = "develop.balance";
