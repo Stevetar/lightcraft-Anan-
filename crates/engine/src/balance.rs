@@ -170,9 +170,7 @@ impl Measure {
     /// the brighter, and a scene shot darker than others stays somewhat darker; a frame of mostly dark sky stays darker
     /// than one lit all over. It depends on the unedited look alone, so balancing twice changes nothing.
     fn target_mean(&self) -> f64 {
-        let day = CALM
-            + WHITE_KEEP * (self.neutral / WHITE_FULL).min(1.0)
-            + (SCENE_KEEP * (self.mean - SCENE)).clamp(SCENE_REACH.0, SCENE_REACH.1);
+        let day = CALM + WHITE_KEEP * (self.neutral / WHITE_FULL).min(1.0) + (SCENE_KEEP * (self.mean - SCENE)).clamp(SCENE_REACH.0, SCENE_REACH.1);
         let night = (0.68 - 0.65 * self.black).clamp(0.38, 0.65);
         let dark = ((self.black - DAY) / (NIGHT - DAY)).clamp(0.0, 1.0);
         day + (night - day) * dark
