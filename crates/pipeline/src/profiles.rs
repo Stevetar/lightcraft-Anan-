@@ -42,8 +42,8 @@ fn warm_rich(s: &DevelopSettings) -> Cow<'_, DevelopSettings> {
         add(&mut band.sat, sat);
         add(&mut band.lum, lum);
     };
-    mix(&mut e.mixer.red, 10.0, 12.0, 24.0);
-    mix(&mut e.mixer.orange, 18.0, 14.0, 0.0);
+    mix(&mut e.mixer.red, 10.0, -12.0, 24.0);
+    mix(&mut e.mixer.orange, 18.0, -16.0, 0.0);
     mix(&mut e.mixer.yellow, 6.0, 0.0, 0.0);
     mix(&mut e.mixer.green, 0.0, 6.0, 0.0);
     mix(&mut e.mixer.magenta, 0.0, 24.0, -36.0);
@@ -51,7 +51,7 @@ fn warm_rich(s: &DevelopSettings) -> Cow<'_, DevelopSettings> {
     // (each a wide range: a narrow one splits a fabric into patches)
     let points = [
         // bright saffron and gold: towards yellow, not peach
-        PointColor { lum: 0.84, chroma: 0.16, hue: 74.0, hue_shift: 20.0, sat_shift: 12.0, sat_range: 65.0, ..Default::default() },
+        PointColor { lum: 0.84, chroma: 0.16, hue: 74.0, hue_shift: 20.0, sat_shift: 35.0, sat_range: 65.0, ..Default::default() },
         // pink fabric: deeper
         PointColor {
             lum: 0.74,
@@ -64,8 +64,18 @@ fn warm_rich(s: &DevelopSettings) -> Cow<'_, DevelopSettings> {
             lum_range: 100.0,
             ..Default::default()
         },
-        // deep saffron: lighter
-        PointColor { lum: 0.5, chroma: 0.13, hue: 58.0, lum_shift: 30.0, hue_range: 40.0, sat_range: 60.0, lum_range: 40.0, ..Default::default() },
+        // deep saffron: lighter, and as deep as before the reds and oranges came down for skin
+        PointColor {
+            lum: 0.5,
+            chroma: 0.13,
+            hue: 58.0,
+            sat_shift: 25.0,
+            lum_shift: 30.0,
+            hue_range: 40.0,
+            sat_range: 60.0,
+            lum_range: 40.0,
+            ..Default::default()
+        },
         // skin: less pink
         PointColor { lum: 0.77, chroma: 0.053, hue: 48.0, hue_shift: 6.0, sat_shift: -26.0, sat_range: 30.0, lum_range: 70.0, ..Default::default() },
     ];
