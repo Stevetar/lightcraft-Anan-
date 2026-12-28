@@ -227,6 +227,9 @@ pub struct FinishParams {
     /// Peak linear output relative to SDR white: 1 for SDR renders; `2^max_ev` for an HDR render
     /// ([`OutputDepth::F32Hdr`] with HDR on), which keeps values above 1 instead of clipping them.
     pub peak: f32,
+    /// How far a bright orange past the output's range rolls off towards yellow instead of grey (0..1,
+    /// [`warm_roll_off`]); 0 unless the profile asks for it.
+    pub warm_roll: f32,
 }
 
 pub struct FinishParamsInput<'a> {
@@ -266,6 +269,7 @@ impl FinishParams {
         let peak = s.hdr.peak();
         FinishParams {
             peak,
+            warm_roll: crate::profiles::warm_roll(s),
             calib: if calibration { crate::colorops::calibration_matrix(&s.calibration) } else { None },
             shadow_tint: if calibration { (s.calibration.shadows_tint / 100.0) as f32 } else { 0.0 },
             tone: base_tone(s, info, peak),
@@ -530,7 +534,7 @@ pub(crate) fn finish_with<T: Copy + Default + Send>(
             let mx = d[0].max(d[1]).max(d[2]);
             if mx > peak {
                 let t = ((mx - peak) / (mx - o).max(1e-6)).clamp(0.0, 1.0);
-                d = d.map(|v| v + (o - v) * t);
+                d = warm_roll_off(d, d.map(|v| v + (o - v) * t), LUMA_2020, peak, fp.warm_roll);
             }
 
             // --- process V4: calibrated Contrast, Blacks (ProPhoto with the sRGB transfer)
@@ -586,7 +590,7 @@ pub(crate) fn finish_with<T: Copy + Default + Send>(
                 }
                 Some(pp) => {
                     let q0 = mul3(&pp.to_proof, d);
-                    let (q, t) = gamut_map_to(q0, pp.luma, peak);
+                    let (q, t) = fit_gamut(q0, pp.luma, peak, fp.warm_roll);
                     if pp.dest_warning && out_of_gamut(q0, t) {
                         warn = Some(crate::output::PROOF_DEST_WARNING);
                     }
@@ -594,7 +598,7 @@ pub(crate) fn finish_with<T: Copy + Default + Send>(
                 }
                 None => mul3(to_out, d),
             };
-            let (mapped, t) = gamut_map_to(r, *out_luma, peak);
+            let (mapped, t) = fit_gamut(r, *out_luma, peak, fp.warm_roll);
             if fp.proof.as_ref().is_some_and(|pp| pp.display_warning) && warn.is_none() && out_of_gamut(r, t) {
                 warn = Some(crate::output::PROOF_DISPLAY_WARNING);
             }
@@ -672,6 +676,45 @@ pub(crate) fn finish_with<T: Copy + Default + Send>(
         }
     });
     out
+}
+
+/// Luminance weights of linear Rec.2020 ([`luminance_2020`]).
+const LUMA_2020: [f32; 3] = [0.2627, 0.6780, 0.0593];
+
+/// [`gamut_map_to`], with [`warm_roll_off`] for the oranges.
+#[inline]
+fn fit_gamut(r: [f32; 3], luma: [f32; 3], peak: f32, warm: f32) -> ([f32; 3], f32) {
+    let (grey, t) = gamut_map_to(r, luma, peak);
+    (if t < 1.0 { warm_roll_off(r, grey, luma, peak, warm) } else { grey }, t)
+}
+
+/// Where a saturated orange goes when its red is past `peak`. Mixed with grey until it fits (`grey`), it turns pale
+/// pink. Here it keeps its colour: red stops at `peak`, green makes up the lost luminance, so it rolls off through
+/// orange-yellow, and only what yellow cannot reach goes to white. The luminance is that of `grey`.
+///
+/// Skin is far less saturated and reds hold hardly any green: both keep `grey`, with soft limits in between.
+#[inline]
+pub fn warm_roll_off(c: [f32; 3], grey: [f32; 3], luma: [f32; 3], peak: f32, amount: f32) -> [f32; 3] {
+    if amount <= 0.0 || c[0] <= peak {
+        return grey;
+    }
+    let y = |q: [f32; 3]| q[0] * luma[0] + q[1] * luma[1] + q[2] * luma[2];
+    let o = y(grey);
+    // a colour outside the output's primaries first moves to their edge
+    let lo = c[1].min(c[2]);
+    let c = if lo < 0.0 { c.map(|v| o + (v - o) * (o / (o - lo).max(1e-9))) } else { c };
+    let [r, g, b] = c;
+    if r <= peak || g > r || g <= b {
+        return grey;
+    }
+    let k = amount.min(1.0) * smooth(0.4, 0.7, 1.0 - b / r) * smooth(0.05, 0.2, (g - b) / (r - b).max(1e-6));
+    if k <= 0.0 {
+        return grey;
+    }
+    let mut q = c.map(|v| v * peak / r);
+    q[1] = (q[1] + (o - y(q)).max(0.0) / luma[1]).min(peak);
+    let white = ((o - y(q)) / (peak - y(q)).max(1e-6)).clamp(0.0, 1.0);
+    std::array::from_fn(|i| grey[i] + (q[i] + (peak - q[i]) * white - grey[i]) * k)
 }
 
 #[inline]

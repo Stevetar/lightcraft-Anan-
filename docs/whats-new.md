@@ -10,6 +10,11 @@
   frames keep the preset's Highlights and Whites.
 - White balance no longer goes all the way to a clinical white under warm light. Balancing a photo again changes nothing.
 
+### Warm & Rich: bright robes stay orange
+- A bright, saturated orange (robes, oranges, juice) used to turn pale pink when it was too bright for the display. With this
+  profile it now rolls off through orange-yellow. **Photos already using the profile change there**; skin, gold, reds, pinks and
+  whites stay as they were, and so do photos with other profiles.
+
 ### Warm & Rich: calmer skin
 - Reds and oranges are less saturated, so skin in warm light no longer turns orange. **Photos already using the profile change
   slightly**; pink and gold keep nearly the same depth.

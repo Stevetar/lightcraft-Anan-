@@ -22,6 +22,11 @@ pub fn effective(s: &DevelopSettings) -> Cow<'_, DevelopSettings> {
     }
 }
 
+/// How far bright oranges roll off towards yellow ([`crate::finish::warm_roll_off`]): Warm & Rich's, by its amount.
+pub(crate) fn warm_roll(s: &DevelopSettings) -> f32 {
+    if s.profile.id == WARM_RICH { (s.profile.amount / 100.0).clamp(0.0, 1.0) as f32 } else { 0.0 }
+}
+
 /// Warm & Rich, for ceremonies: natural warm skin, saffron and gold that keep their colour in bright light, deep pink
 /// fabric, dark blue night skies. Greys and whites stay as they are; only deep shadows take a little blue.
 ///
@@ -129,6 +134,17 @@ mod tests {
         assert!(after.1 < before.1 * 1.1, "never orange: {before:?} → {after:?}");
         let (before, after) = (patch(pink, "lc.color"), patch(pink, WARM_RICH));
         assert!(after.1 > before.1, "{before:?} → {after:?}");
+    }
+
+    #[test]
+    fn warm_rich_keeps_a_bright_orange_orange() {
+        let orange = |v: f32| patch([v, 0.42 * v, 0.06 * v], WARM_RICH);
+        let mid = orange(0.55);
+        for v in [0.9, 1.1, 1.3] {
+            let bright = orange(v);
+            assert!(bright.0 > mid.0 - 3.0, "{v}: towards yellow as it brightens, never pink: {mid:?} → {bright:?}");
+            assert!(bright.1 > mid.1 * 0.7, "{v}: not pale: {mid:?} → {bright:?}");
+        }
     }
 
     #[test]
