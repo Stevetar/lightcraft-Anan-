@@ -179,7 +179,10 @@ impl Measure {
     /// (`face`: the width of the largest face in it, as a fraction of the frame.)
     fn target_mean(&self, face: f64) -> f64 {
         let portrait = PORTRAIT * ((face - PORTRAIT_WIDTH.0) / (PORTRAIT_WIDTH.1 - PORTRAIT_WIDTH.0)).clamp(0.0, 1.0);
-        let day = portrait + CALM + WHITE_KEEP * (self.neutral / WHITE_FULL).min(1.0) + (SCENE_KEEP * (self.mean - SCENE)).clamp(SCENE_REACH.0, SCENE_REACH.1);
+        let day = portrait
+            + CALM
+            + WHITE_KEEP * (self.neutral / WHITE_FULL).min(1.0)
+            + (SCENE_KEEP * (self.mean - SCENE)).clamp(SCENE_REACH.0, SCENE_REACH.1);
         let night = (0.68 - 0.65 * self.black).clamp(0.38, 0.65);
         let dark = ((self.black - DAY) / (NIGHT - DAY)).clamp(0.0, 1.0);
         day + (night - day) * dark
