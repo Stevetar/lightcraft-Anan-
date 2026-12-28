@@ -488,7 +488,7 @@ fn warm_roll_off(c0: vec3<f32>, grey: vec3<f32>, luma: vec3<f32>, top: f32) -> v
     if (c.x <= top || c.y > c.x || c.y <= c.z) {
         return grey;
     }
-    let k = min(amount, 1.0) * sstep(0.4, 0.7, 1.0 - c.z / c.x) * sstep(0.05, 0.2, (c.y - c.z) / max(c.x - c.z, 1e-6));
+    let k = min(amount, 1.0) * sstep(0.4, 0.7, 1.0 - c.z / c.x) * sstep(0.02, 0.12, (c.y - c.z) / max(c.x - c.z, 1e-6));
     if (k <= 0.0) {
         return grey;
     }

@@ -2,6 +2,19 @@
 
 ## 2026-12-28
 
+### Balance Photo: brighter portraits, black clothes are not a night scene
+- With the face detector installed, a portrait (a large face) ends brighter than other frames; crowds, offerings and evening views
+  stay calmer.
+- Black clothes no longer make a day frame count as a night frame, which kept it dark and lifted its shadows.
+- A bright scene stays brighter and a dim one dimmer than before, and frames with little white in them are no longer held as dark.
+- White ends with a trace of pink instead of green level with the other colours, which turned skin yellow.
+- Glare lowers Highlights less, so white cloth stays whiter. For a dark face, less of the wall behind it may go fully white.
+
+### Warm & Rich: natural skin, richer robes
+- Skin is calmer, and fair and tanned skin change alike, so a face no longer shows patches. Saffron, gold and pink are deeper.
+  The redder folds and edges of a bright robe stay orange too, instead of turning pink. **Photos already using the profile
+  change.** Photos with other profiles don't.
+
 ### Balance Photo: people first, white stays white
 - With the face detector installed (Settings ▸ Faces, 232 KB), a frame whose face is too dark is brightened for the face, and a
   bright wall or window behind the person no longer holds it back. Without the detector the frame is judged as a whole.

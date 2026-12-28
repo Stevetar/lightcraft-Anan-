@@ -233,3 +233,40 @@ fn warm_light_keeps_some_of_its_warmth() {
     let (d, after, _) = balanced(|x, _| [1.06, 1.0, 0.9].map(|c| c * (0.1 + 0.4 * x as f32 / 96.0)), &json!({}), None);
     assert!(d.wb.temp < 5200.0 && after.red_blue > NEUTRAL.0, "{:?} {after:?}", d.wb);
 }
+
+/// The same picture ends brighter as a portrait than when the face in it is one of a crowd's.
+#[test]
+fn a_portrait_ends_brighter_than_a_crowd() {
+    let scene = |x: usize, _: usize| [0.1 + 0.2 * x as f32 / 96.0; 3];
+    let [(_, crowd, _), (_, portrait, _)] = [0.05, 0.25].map(|w| balanced(scene, &json!({}), Some([0.5 - w / 2.0, 0.4, 0.5 + w / 2.0, 0.6])));
+    assert!(portrait.mean > crowd.mean + MEAN_TOLERANCE, "{crowd:?} → {portrait:?}");
+}
+
+/// Someone in black before a light wall: the shirt stays black, and the picture ends no darker for it.
+#[test]
+fn black_clothes_do_not_make_a_night_scene() {
+    let person = |cloth: f32| move |x: usize, y: usize| if (30..60).contains(&x) && y >= 28 { [cloth; 3] } else { [0.2 + 0.2 * x as f32 / 96.0; 3] };
+    let (black, after, _) = balanced(person(0.0006), &json!({}), None);
+    assert!(after.black > 0.0 && black.light.shadows == 0.0 && black.light.blacks == 0.0, "{:?} {after:?}", black.light);
+    let (_, grey, _) = balanced(person(0.05), &json!({}), None);
+    assert!(after.mean > grey.mean - 0.08, "{grey:?} → {after:?}");
+}
+
+/// A white with green level with red and blue looks clean, but turns the skin beside it yellow.
+#[test]
+fn white_ends_with_a_trace_of_pink() {
+    for cast in [[1.0, 1.06, 1.0], [1.0, 1.0, 1.0]] {
+        let (d, after, _) = balanced(|x, _| cast.map(|c| c * (0.1 + 0.4 * x as f32 / 96.0)), &json!({}), None);
+        assert!(after.green < -TOLERANCE / 2.0, "{cast:?}: {:?} {after:?}", d.wb);
+    }
+}
+
+/// A face in deep shade may turn some of the wall behind it white, not the whole wall.
+#[test]
+fn a_dark_face_does_not_cost_the_whole_wall() {
+    let wall = 26;
+    let scene = |x: usize, y: usize| [if y < wall { 0.35 + 0.4 * x as f32 / 96.0 } else { 0.01 }; 3];
+    let (_, frame, _) = balanced(scene, &json!({}), None);
+    let (_, lifted, _) = balanced(scene, &json!({}), Some([0.4, 0.5, 0.6, 0.9]));
+    assert!(lifted.mean > frame.mean && lifted.blown < 0.8 * wall as f64 / 64.0, "{frame:?} → {lifted:?}");
+}

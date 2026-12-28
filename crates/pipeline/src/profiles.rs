@@ -41,48 +41,62 @@ fn warm_rich(s: &DevelopSettings) -> Cow<'_, DevelopSettings> {
     let mut e = s.clone();
     let add = |v: &mut f64, d: f64| *v = (*v + d * k).clamp(-100.0, 100.0);
     add(&mut e.light.contrast, -10.0);
-    add(&mut e.curve.lights, 6.0);
+    add(&mut e.curve.lights, 13.0);
+    add(&mut e.curve.highlights, 4.0);
     let mix = |band: &mut Hsl, hue: f64, sat: f64, lum: f64| {
         add(&mut band.hue, hue);
         add(&mut band.sat, sat);
         add(&mut band.lum, lum);
     };
-    mix(&mut e.mixer.red, 10.0, -12.0, 24.0);
-    mix(&mut e.mixer.orange, 18.0, -16.0, 0.0);
-    mix(&mut e.mixer.yellow, 6.0, 0.0, 0.0);
+    mix(&mut e.mixer.red, 16.0, -15.0, 0.0);
+    mix(&mut e.mixer.orange, 22.0, -8.0, -21.0);
+    mix(&mut e.mixer.yellow, 13.0, -4.0, 4.0);
     mix(&mut e.mixer.green, 0.0, 6.0, 0.0);
     mix(&mut e.mixer.magenta, 0.0, 24.0, -36.0);
     add_wheel(&mut e.grading.shadows, 235.0, 8.0 * k);
-    // (each a wide range: a narrow one splits a fabric into patches)
+    // (each a wide range: a narrow one splits a fabric, or a face and its neck, into patches)
     let points = [
-        // bright saffron and gold: towards yellow, not peach
-        PointColor { lum: 0.84, chroma: 0.16, hue: 74.0, hue_shift: 20.0, sat_shift: 35.0, sat_range: 65.0, ..Default::default() },
+        // bright saffron and gold: deeper, and towards yellow, not peach
+        PointColor { lum: 0.84, chroma: 0.14, hue: 67.0, hue_shift: 11.0, sat_shift: 42.0, sat_range: 63.0, ..Default::default() },
         // pink fabric: deeper
         PointColor {
             lum: 0.74,
             chroma: 0.2,
             hue: 2.0,
-            sat_shift: 24.0,
+            hue_shift: -11.0,
+            sat_shift: 14.0,
             lum_shift: -14.0,
             hue_range: 80.0,
             sat_range: 100.0,
             lum_range: 100.0,
             ..Default::default()
         },
-        // deep saffron: lighter, and as deep as before the reds and oranges came down for skin
+        // deep saffron: lighter and deeper
         PointColor {
             lum: 0.5,
-            chroma: 0.13,
-            hue: 58.0,
-            sat_shift: 25.0,
-            lum_shift: 30.0,
+            chroma: 0.1,
+            hue: 64.0,
+            hue_shift: -3.0,
+            sat_shift: 33.0,
+            lum_shift: 21.0,
             hue_range: 40.0,
             sat_range: 60.0,
-            lum_range: 40.0,
+            lum_range: 33.0,
             ..Default::default()
         },
-        // skin: less pink
-        PointColor { lum: 0.77, chroma: 0.053, hue: 48.0, hue_shift: 6.0, sat_shift: -26.0, sat_range: 30.0, lum_range: 70.0, ..Default::default() },
+        // skin, fair to tanned: calmer, as far as the deepest: where this ends, bright saffron above begins to turn a
+        // cheek yellow. (Its hue makes up for the turn towards yellow the oranges take above.)
+        PointColor {
+            lum: 0.71,
+            chroma: 0.05,
+            hue: 44.0,
+            hue_shift: -20.0,
+            sat_shift: -36.0,
+            hue_range: 67.0,
+            sat_range: 100.0,
+            lum_range: 76.0,
+            ..Default::default()
+        },
     ];
     // the user's own samples come first and keep their numbers; past the limit the look goes without
     let room = MAX_POINT_COLORS.saturating_sub(e.point_colors.len());
@@ -144,6 +158,27 @@ mod tests {
             let bright = orange(v);
             assert!(bright.0 > mid.0 - 3.0, "{v}: towards yellow as it brightens, never pink: {mid:?} → {bright:?}");
             assert!(bright.1 > mid.1 * 0.7, "{v}: not pale: {mid:?} → {bright:?}");
+        }
+    }
+
+    /// The shaded folds and edges of a robe are redder than the rest of it.
+    #[test]
+    fn warm_rich_keeps_the_redder_folds_of_a_robe_orange() {
+        let fold = |v: f32| patch([v, 0.16 * v, 0.06 * v], WARM_RICH);
+        let mid = fold(0.55);
+        for v in [1.0, 1.2] {
+            let bright = fold(v);
+            assert!(bright.0 > mid.0 - 3.0 && bright.1 > mid.1 * 0.8, "{v}: neither pink nor pale: {mid:?} → {bright:?}");
+        }
+    }
+
+    /// A cheek is redder and deeper than the forehead: calming one but not the other makes a face patchy.
+    #[test]
+    fn warm_rich_calms_all_of_a_face_alike() {
+        let change = |skin: [f32; 3]| patch(skin, WARM_RICH).1 / patch(skin, "lc.color").1;
+        for v in [0.3, 0.45, 0.75] {
+            let (forehead, cheek) = (change([v, 0.62 * v, 0.43 * v]), change([v, 0.5 * v, 0.28 * v]));
+            assert!(cheek < 1.0 && cheek / forehead < 1.12, "{v}: {forehead} {cheek}");
         }
     }
 

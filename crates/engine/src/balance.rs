@@ -5,7 +5,8 @@
 //!
 //! The rendered picture is what is measured, at thumbnail size: the settings move until its mean brightness, the
 //! colour of its bright near-neutral pixels, its nearly white part and (at night) its darkest tenth are where they
-//! belong. When the face detector is installed, a dark face raises the frame. A photo that is there already is left alone.
+//! belong. When the face detector is installed, portraits end brighter than other frames, and a dark face raises the
+//! frame further. A photo that is there already is left alone.
 
 use std::sync::Arc;
 
@@ -35,25 +36,30 @@ const TOLERANCE: f64 = 0.015;
 const MEAN_TOLERANCE: f64 = 0.006;
 /// A pixel darker than this (luminance, sRGB 0–1) is near black.
 const NEAR_BLACK: f64 = 0.06;
-/// A frame with more near black than this in its unedited look is a night frame.
-const NIGHT: f64 = 0.15;
+/// A frame with more near black than this in its unedited look is a night frame. (Black clothes in a day frame stay
+/// below it.)
+const NIGHT: f64 = 0.25;
 /// The darkest tenth of a night frame ends no lower than this: a dark sky keeps some light.
 const NIGHT_P10: f64 = 0.12;
 /// A frame with less near black than this is a day frame; between the two it is some of each.
-const DAY: f64 = 0.05;
+const DAY: f64 = 0.2;
 /// How bright a balanced day frame is with nothing white in it (gold, wood, offerings), and how much brighter one with
 /// `WHITE_FULL` of it white is: white cloth, walls and sky are to look white, not grey.
-const CALM: f64 = 0.58;
-const WHITE_KEEP: f64 = 0.14;
+const CALM: f64 = 0.61;
+const WHITE_KEEP: f64 = 0.06;
 const WHITE_FULL: f64 = 0.55;
 /// How bright most scenes are as shot, how much of a scene's difference from that a balanced photo keeps, and the most
 /// it may differ: a frame far too dark is still brought up.
 const SCENE: f64 = 0.45;
-const SCENE_KEEP: f64 = 0.2;
-const SCENE_REACH: (f64, f64) = (-0.06, 0.05);
+const SCENE_KEEP: f64 = 0.5;
+const SCENE_REACH: (f64, f64) = (-0.08, 0.08);
+/// How much brighter a portrait is than other frames, and how wide a face is (of the frame) in a frame that is none
+/// yet and in one that is.
+const PORTRAIT: f64 = 0.045;
+const PORTRAIT_WIDTH: (f64, f64) = (0.08, 0.16);
 /// How bright a face should be, how much of what it lacks moves the whole frame, and the most it may move it by.
 const FACE: f64 = 0.65;
-const FACE_PULL: f64 = 0.45;
+const FACE_PULL: f64 = 0.15;
 const FACE_REACH: (f64, f64) = (-0.08, 0.12);
 /// Long edge of the render faces are looked for in, and how wide a face must be (of the frame) to count.
 const FACE_EDGE: usize = 640;
@@ -64,16 +70,17 @@ const NIGHT_LIFT: (f64, f64, f64) = (100.0, 100.0, 60.0);
 const GLARE: f64 = 0.8;
 /// The part of the frame that may be.
 const GLARE_MAX: f64 = 0.045;
-/// Where Highlights and Whites go (at least) for a frame with more.
-const GLARE_LIGHT: (f64, f64) = (-65.0, -20.0);
+/// Where Highlights and Whites go (at least) for a frame with more. (Much lower turns white cloth grey.)
+const GLARE_LIGHT: (f64, f64) = (-50.0, -20.0);
 /// A pixel with a channel above this is blown.
 const BLOWN: f64 = 0.985;
 /// The part of the frame a brighter exposure may blow: a white sky keeps its clouds, a bright shirt its folds.
 const BLOWN_MAX: f64 = 0.18;
-/// The same behind a face, which comes first: the wall behind a person may go white.
-const BLOWN_BEHIND: f64 = 0.6;
-/// Red minus blue, and green against both, of bright neutral pixels: a slightly cool, clean white.
-const NEUTRAL: (f64, f64) = (-0.07, 0.0);
+/// The same behind a face, which comes first: some more of the wall behind a person may go white.
+const BLOWN_BEHIND: f64 = 0.25;
+/// Red minus blue, and green against both, of bright neutral pixels: a slightly cool, clean white with a trace of pink.
+/// (With green level with the other two, skin turns yellow.)
+const NEUTRAL: (f64, f64) = (-0.055, -0.02);
 /// The part of the frame such pixels must cover to say anything about the light.
 const NEUTRAL_MIN: f64 = 0.03;
 /// Bright neutrals ask for a white that looks cold on skin and gold. A photo they would cool ends half way between that
@@ -169,8 +176,10 @@ impl Measure {
     /// The mean brightness a frame whose unedited look measures this should have. By day the more white there is in it
     /// the brighter, and a scene shot darker than others stays somewhat darker; a frame of mostly dark sky stays darker
     /// than one lit all over. It depends on the unedited look alone, so balancing twice changes nothing.
-    fn target_mean(&self) -> f64 {
-        let day = CALM + WHITE_KEEP * (self.neutral / WHITE_FULL).min(1.0) + (SCENE_KEEP * (self.mean - SCENE)).clamp(SCENE_REACH.0, SCENE_REACH.1);
+    /// (`face`: the width of the largest face in it, as a fraction of the frame.)
+    fn target_mean(&self, face: f64) -> f64 {
+        let portrait = PORTRAIT * ((face - PORTRAIT_WIDTH.0) / (PORTRAIT_WIDTH.1 - PORTRAIT_WIDTH.0)).clamp(0.0, 1.0);
+        let day = portrait + CALM + WHITE_KEEP * (self.neutral / WHITE_FULL).min(1.0) + (SCENE_KEEP * (self.mean - SCENE)).clamp(SCENE_REACH.0, SCENE_REACH.1);
         let night = (0.68 - 0.65 * self.black).clamp(0.38, 0.65);
         let dark = ((self.black - DAY) / (NIGHT - DAY)).clamp(0.0, 1.0);
         day + (night - day) * dark
@@ -312,7 +321,7 @@ impl Input {
     /// Moves Exposure to the mean brightness a frame like `base` should have, brighter when the face in it is darker than
     /// a face should be (a white wall behind doesn't hold it down), then lifts a night sky. `img` is `s` rendered, before and after.
     fn balance_tone(&mut self, s: &mut DevelopSettings, img: &mut Rgba8, base: &Measure) -> std::result::Result<(), String> {
-        let (target, night) = (base.target_mean(), base.black > NIGHT);
+        let (target, night) = (base.target_mean(self.face.map_or(0.0, |f| f64::from(f[2] - f[0]))), base.black > NIGHT);
         let most_blown = if self.face.is_some() { BLOWN_BEHIND } else { BLOWN_MAX };
         // the highest exposure known not to blow too much (or the photo's own), and the lowest known to: a cooler white
         // balance can blow what was fine before it

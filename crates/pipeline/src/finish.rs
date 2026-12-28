@@ -707,7 +707,7 @@ pub fn warm_roll_off(c: [f32; 3], grey: [f32; 3], luma: [f32; 3], peak: f32, amo
     if r <= peak || g > r || g <= b {
         return grey;
     }
-    let k = amount.min(1.0) * smooth(0.4, 0.7, 1.0 - b / r) * smooth(0.05, 0.2, (g - b) / (r - b).max(1e-6));
+    let k = amount.min(1.0) * smooth(0.4, 0.7, 1.0 - b / r) * smooth(0.02, 0.12, (g - b) / (r - b).max(1e-6));
     if k <= 0.0 {
         return grey;
     }
