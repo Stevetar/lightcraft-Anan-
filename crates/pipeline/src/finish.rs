@@ -692,7 +692,8 @@ fn fit_gamut(r: [f32; 3], luma: [f32; 3], peak: f32, warm: f32) -> ([f32; 3], f3
 /// pink. Here it keeps its colour: red stops at `peak`, green makes up the lost luminance, so it rolls off through
 /// orange-yellow, and only what yellow cannot reach goes to white. The luminance is that of `grey`.
 ///
-/// Skin is far less saturated and reds hold hardly any green: both keep `grey`, with soft limits in between.
+/// Skin, also deeply tanned skin in warm light, is less saturated and reds hold hardly any green: both keep `grey`, with
+/// soft limits in between.
 #[inline]
 pub fn warm_roll_off(c: [f32; 3], grey: [f32; 3], luma: [f32; 3], peak: f32, amount: f32) -> [f32; 3] {
     if amount <= 0.0 || c[0] <= peak {
@@ -707,7 +708,7 @@ pub fn warm_roll_off(c: [f32; 3], grey: [f32; 3], luma: [f32; 3], peak: f32, amo
     if r <= peak || g > r || g <= b {
         return grey;
     }
-    let k = amount.min(1.0) * smooth(0.4, 0.7, 1.0 - b / r) * smooth(0.02, 0.12, (g - b) / (r - b).max(1e-6));
+    let k = amount.min(1.0) * smooth(0.8, 0.95, 1.0 - b / r) * smooth(0.02, 0.12, (g - b) / (r - b).max(1e-6));
     if k <= 0.0 {
         return grey;
     }

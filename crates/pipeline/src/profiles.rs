@@ -56,6 +56,20 @@ fn warm_rich(s: &DevelopSettings) -> Cow<'_, DevelopSettings> {
     add_wheel(&mut e.grading.shadows, 235.0, 8.0 * k);
     // (each a wide range: a narrow one splits a fabric, or a face and its neck, into patches)
     let points = [
+        // skin, fair to tanned: calmer, as far as the deepest. It comes before saffron, which would lift the brightest
+        // skin out of this range and leave orange patches on a forehead, and ends before the hue of robes. (Its hue
+        // makes up for the turn towards yellow the oranges take above.)
+        PointColor {
+            lum: 0.71,
+            chroma: 0.05,
+            hue: 44.0,
+            hue_shift: -20.0,
+            sat_shift: -36.0,
+            hue_range: 40.0,
+            sat_range: 100.0,
+            lum_range: 76.0,
+            ..Default::default()
+        },
         // bright saffron and gold: deeper, and towards yellow, not peach
         PointColor { lum: 0.84, chroma: 0.14, hue: 67.0, hue_shift: 11.0, sat_shift: 42.0, sat_range: 63.0, ..Default::default() },
         // pink fabric: deeper
@@ -82,19 +96,6 @@ fn warm_rich(s: &DevelopSettings) -> Cow<'_, DevelopSettings> {
             hue_range: 40.0,
             sat_range: 60.0,
             lum_range: 33.0,
-            ..Default::default()
-        },
-        // skin, fair to tanned: calmer, as far as the deepest: where this ends, bright saffron above begins to turn a
-        // cheek yellow. (Its hue makes up for the turn towards yellow the oranges take above.)
-        PointColor {
-            lum: 0.71,
-            chroma: 0.05,
-            hue: 44.0,
-            hue_shift: -20.0,
-            sat_shift: -36.0,
-            hue_range: 67.0,
-            sat_range: 100.0,
-            lum_range: 76.0,
             ..Default::default()
         },
     ];
@@ -179,6 +180,18 @@ mod tests {
         for v in [0.3, 0.45, 0.75] {
             let (forehead, cheek) = (change([v, 0.62 * v, 0.43 * v]), change([v, 0.5 * v, 0.28 * v]));
             assert!(cheek < 1.0 && cheek / forehead < 1.12, "{v}: {forehead} {cheek}");
+        }
+    }
+
+    /// Skin in warm light only gets paler as it brightens: a colour meant for robes that takes hold of its brightest
+    /// parts leaves orange patches on a forehead.
+    #[test]
+    fn warm_rich_leaves_no_orange_patches_on_bright_skin() {
+        for skin in [[1.0, 0.56, 0.35], [1.0, 0.54, 0.28], [1.0, 0.5, 0.24], [1.0, 0.46, 0.24]] {
+            let shades: Vec<_> = (0..36).map(|i| patch(skin.map(|c| c * 0.35 * 1.05f32.powi(i)), WARM_RICH)).collect();
+            for two in shades.windows(2) {
+                assert!(two[1].1 < two[0].1 + 5.0, "{skin:?} jumps: {two:?}");
+            }
         }
     }
 
