@@ -27,6 +27,42 @@ pub(crate) fn warm_roll(s: &DevelopSettings) -> f32 {
     if s.profile.id == WARM_RICH { (s.profile.amount / 100.0).clamp(0.0, 1.0) as f32 } else { 0.0 }
 }
 
+/// Point Color samples that give robes and oranges their full colour in Warm & Rich, the strongest first; none in other
+/// looks, or with no room for one. They come before the look's own and move saffron out of the range of its skin sample,
+/// which would turn it a pale peach. Skin in warm light can have the very same colour, so whoever adds one has to see
+/// that the faces in the photo stay as they are (Balance Photo does).
+pub fn robe_samples(s: &DevelopSettings) -> Vec<PointColor> {
+    let k = (s.profile.amount / 100.0).clamp(0.0, 1.0);
+    if s.profile.id != WARM_RICH || k == 0.0 || s.point_colors.len() + LOOK_SAMPLES >= MAX_POINT_COLORS {
+        return Vec::new();
+    }
+    let sample = |(sat, range)| PointColor { sat_shift: sat * k, sat_range: range, hue_shift: ROBE.hue_shift * k, ..ROBE };
+    [(50.0, 40.0), (40.0, 30.0), (30.0, 22.0)].map(sample).into()
+}
+
+/// Whether `p` is one of [`robe_samples`].
+pub fn is_robe_sample(p: &PointColor) -> bool {
+    (p.lum, p.chroma, p.hue, p.hue_range, p.lum_range) == (ROBE.lum, ROBE.chroma, ROBE.hue, ROBE.hue_range, ROBE.lum_range)
+}
+
+/// Saffron as it comes out of the camera, bright and in shade.
+const ROBE: PointColor = PointColor {
+    lum: 0.76,
+    chroma: 0.155,
+    hue: 62.0,
+    hue_shift: 14.0,
+    sat_shift: 0.0,
+    lum_shift: 0.0,
+    variance: 0.0,
+    range: 50.0,
+    hue_range: 55.0,
+    sat_range: 0.0,
+    lum_range: 75.0,
+};
+
+/// How many samples [`warm_rich`] adds.
+const LOOK_SAMPLES: usize = 4;
+
 /// Warm & Rich, for ceremonies: natural warm skin, saffron and gold that keep their colour in bright light, deep pink
 /// fabric, dark blue night skies. Greys and whites stay as they are; only deep shadows take a little blue.
 ///
@@ -55,7 +91,7 @@ fn warm_rich(s: &DevelopSettings) -> Cow<'_, DevelopSettings> {
     mix(&mut e.mixer.magenta, 0.0, 24.0, -36.0);
     add_wheel(&mut e.grading.shadows, 235.0, 8.0 * k);
     // (each a wide range: a narrow one splits a fabric, or a face and its neck, into patches)
-    let points = [
+    let points: [PointColor; LOOK_SAMPLES] = [
         // skin, fair to tanned: calmer, as far as the deepest. It comes before saffron, which would lift the brightest
         // skin out of this range and leave orange patches on a forehead, and ends before the hue of robes. (Its hue
         // makes up for the turn towards yellow the oranges take above.)
@@ -132,10 +168,14 @@ mod tests {
 
     /// Hue (degrees) and chroma of a flat patch, on the colour wheel of its encoded values.
     fn patch(linear: [f32; 3], id: &str) -> (f64, f64) {
-        let img = Arc::new(Rgb32f::from_fn(32, 32, |_, _| linear));
         let mut s = DevelopSettings::default();
         s.profile.id = id.into();
-        let out = render(&img, &SourceInfo::default(), &s, &RenderRequest::fit(32, 32)).image;
+        patch_of(linear, &s)
+    }
+
+    fn patch_of(linear: [f32; 3], s: &DevelopSettings) -> (f64, f64) {
+        let img = Arc::new(Rgb32f::from_fn(32, 32, |_, _| linear));
+        let out = render(&img, &SourceInfo::default(), s, &RenderRequest::fit(32, 32)).image;
         let [r, g, b, _] = out.data[16 * 32 + 16].map(f64::from);
         let (x, y) = (r - (g + b) / 2.0, (g - b) * 3f64.sqrt() / 2.0);
         (y.atan2(x).to_degrees(), x.hypot(y))
@@ -171,6 +211,22 @@ mod tests {
             let bright = fold(v);
             assert!(bright.0 > mid.0 - 3.0 && bright.1 > mid.1 * 0.8, "{v}: neither pink nor pale: {mid:?} → {bright:?}");
         }
+    }
+
+    #[test]
+    fn robe_samples_give_bright_saffron_its_full_colour() {
+        let look = DevelopSettings { profile: lightcraft_develop::Profile { id: WARM_RICH.into(), ..Default::default() }, ..Default::default() };
+        let samples = robe_samples(&look);
+        assert!(samples.iter().all(is_robe_sample) && !samples.is_empty());
+        let saffron = [0.62, 0.28, 0.08];
+        let plain = patch_of(saffron, &look);
+        let mut last = f64::INFINITY;
+        for p in samples {
+            let robed = patch_of(saffron, &DevelopSettings { point_colors: vec![p], ..look.clone() });
+            assert!(robed.1 > plain.1 && robed.1 <= last, "deeper, the strongest first: {plain:?} → {robed:?}");
+            last = robed.1;
+        }
+        assert!(robe_samples(&DevelopSettings::default()).is_empty(), "other looks have none");
     }
 
     /// A cheek is redder and deeper than the forehead: calming one but not the other makes a face patchy.

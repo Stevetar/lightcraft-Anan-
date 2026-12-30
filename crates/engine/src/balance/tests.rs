@@ -270,3 +270,61 @@ fn a_dark_face_does_not_cost_the_whole_wall() {
     let (_, lifted, _) = balanced(scene, &json!({}), Some([0.4, 0.5, 0.6, 0.9]));
     assert!(lifted.mean > frame.mean && lifted.blown < 0.8 * wall as f64 / 64.0, "{frame:?} → {lifted:?}");
 }
+
+/// White cloth in a hall of gold, its shade yellow-green from the gold: the picture is not turned green to match.
+#[test]
+fn gold_does_not_tint_the_light() {
+    let scene = |_: usize, y: usize| if y < 14 { [0.5, 0.53, 0.45] } else { [0.3, 0.17, 0.03] };
+    let (settings, ..) = balanced(scene, &json!({}), None);
+    assert!(settings.wb.tint.abs() < 10.0, "{:?}", settings.wb);
+}
+
+/// Pale petals are bright and nearly grey, but not white: they say nothing about the light.
+#[test]
+fn pale_petals_are_not_white_cloth() {
+    let scene = |_: usize, y: usize| if y < 20 { [0.5, 0.44, 0.4] } else { [0.12, 0.15, 0.06] };
+    let (settings, ..) = balanced(scene, &json!({}), None);
+    assert_eq!(settings.wb, DevelopSettings::default().wb);
+}
+
+/// Balances a scene of saffron from bright to `folds` beside a face, in the look given, with these faces found.
+fn robed_scene(folds: [f32; 3]) -> impl FnMut(&DevelopSettings, Option<Vec<[f32; 4]>>) -> DevelopSettings {
+    let (mut s, id) = photo(0.3, [1.0; 3], 0.0);
+    let mut img = lightcraft_raster::Rgb32f::new(96, 64);
+    for (i, p) in img.data.iter_mut().enumerate() {
+        *p = match i % 96 {
+            x @ 0..48 => std::array::from_fn(|c| [0.5, 0.26, 0.12][c] + (folds[c] - [0.5, 0.26, 0.12][c]) * x as f32 / 47.0),
+            _ => [0.3, 0.22, 0.18],
+        };
+    }
+    s.media.insert_with_info(id, SourceLevel::Thumb, Arc::new(img), s.source_info(id));
+    move |look, faces| {
+        let input = Input { faces, ..Input::with(&mut s, id, Arc::new(look.clone())).unwrap() };
+        input.run().unwrap()
+    }
+}
+
+fn warm_rich() -> DevelopSettings {
+    let mut look = DevelopSettings::default();
+    look.profile.id = "lc.warm-rich".into();
+    look
+}
+
+/// A robe gets its full colour, unless that would show on a face, and a second balance doesn't add to it.
+#[test]
+fn robes_get_their_colour_where_faces_allow_it() {
+    let (mut run, look) = (robed_scene([0.4, 0.16, 0.02]), warm_rich());
+    let (robe, face) = ([0.0, 0.2, 0.3, 0.8], [0.6, 0.2, 0.9, 0.8]);
+    let robed = run(&look, Some(vec![face]));
+    assert_eq!(robed.point_colors.len(), 1);
+    assert_eq!(run(&robed, Some(vec![face])).point_colors, robed.point_colors);
+    assert!(run(&robed, Some(vec![face, robe])).point_colors.is_empty(), "a face as orange as a robe");
+    assert!(run(&look, None).point_colors.is_empty(), "nobody looked for faces");
+}
+
+/// Hands in warm light have the colour of a bright robe, but nothing as deep as its folds goes with them.
+#[test]
+fn hands_are_no_robe() {
+    let mut run = robed_scene([0.06; 3]);
+    assert!(run(&warm_rich(), Some(Vec::new())).point_colors.is_empty());
+}

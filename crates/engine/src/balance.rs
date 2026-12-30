@@ -7,13 +7,17 @@
 //! colour of its bright near-neutral pixels, its nearly white part and (at night) its darkest tenth are where they
 //! belong. When the face detector is installed, portraits end brighter than other frames, and a dark face raises the
 //! frame further. A photo that is there already is left alone.
+//!
+//! In the Warm & Rich look the photo also gets a Point Color sample that gives robes and oranges their full colour. The
+//! look alone keeps them pale, as their colour is also that of skin in warm light. The sample is only as strong as the
+//! faces found in the photo allow, and without the face detector there is none.
 
 use std::sync::Arc;
 
 use lightcraft_catalog::{Op, PhotoId};
 use lightcraft_develop::{DevelopSettings, Treatment, WbMode};
 use lightcraft_faces::yunet::{Detector, Options};
-use lightcraft_pipeline::RenderRequest;
+use lightcraft_pipeline::{RenderRequest, profiles};
 use lightcraft_raster::Rgba8;
 
 use crate::cmd::face_detect::detector;
@@ -81,8 +85,19 @@ const BLOWN_BEHIND: f64 = 0.25;
 /// Red minus blue, and green against both, of bright neutral pixels: a slightly cool, clean white with a trace of pink.
 /// (With green level with the other two, skin turns yellow.)
 const NEUTRAL: (f64, f64) = (-0.055, -0.02);
+/// How bright a neutral pixel is at least, and the most its channels may differ: white cloth, walls and windows, not
+/// cream, pale flowers or skin.
+const NEUTRAL_LIGHT: f64 = 0.6;
+const NEUTRAL_SPREAD: f64 = 0.1;
 /// The part of the frame such pixels must cover to say anything about the light.
 const NEUTRAL_MIN: f64 = 0.03;
+/// Where the tint ends when neutrals set it. Lamps and daylight lie near the same line; a tint far off it comes from
+/// coloured things (gold makes whites yellow-green), not from the light.
+const LIGHT_TINT: (f64, f64) = (1.0, 5.0);
+/// Unless the camera read a tint further off than this: that is a lamp of its own colour, and the tint ends near it.
+const LAMP_TINT: f64 = 12.0;
+/// And the more of the frame is white, the more its own tint counts: from this part on, up to wholly at the second.
+const TINT_WHITE: (f64, f64) = (0.3, 0.6);
 /// Bright neutrals ask for a white that looks cold on skin and gold. A photo they would cool ends half way between that
 /// and this much (mired) cooler than as shot, which keeps some of the light's own warmth and neighbours alike.
 const COOLER: f64 = 20.0;
@@ -91,6 +106,16 @@ const WB_TOLERANCE: (f64, f64) = (3.0, 1.5);
 /// The furthest from the as-shot white balance a photo is taken (mired, tint): a frame of gold and saffron with few
 /// real neutrals stays warm.
 const WB_REACH: (f64, f64) = (60.0, 20.0);
+/// How sure the detector must be of a face that holds the robes' colour back: less sure ones are often folds of a robe.
+const FACE_SURE: f32 = 0.7;
+/// How much more colourful (brightest minus darkest channel) robes may make a face, over all and where it is most
+/// colourful: more shows as orange patches.
+const FACE_COLOUR: f64 = 0.05;
+/// A robe or an orange has folds or a shaded side this colourful in the plain look, skin hardly any. They must cover this
+/// part of the frame, and this part of what the robe sample changes: else it would only colour hands and arms.
+const ROBE_COLOUR: f64 = 0.65;
+const ROBE_MIN: f64 = 0.05;
+const ROBE_SHARE: f64 = 0.13;
 /// The exposure stays within this many stops of none.
 const EV_REACH: f64 = 3.0;
 
@@ -125,9 +150,29 @@ fn brightest(c: [f64; 3]) -> f64 {
     c[0].max(c[1]).max(c[2])
 }
 
+fn colourful(c: [f64; 3]) -> f64 {
+    brightest(c) - c[0].min(c[1]).min(c[2])
+}
+
+/// Whether the colour robes gain from `plain` to `robed` (the same picture) goes to robes, or oranges, and not to skin.
+fn robes_gain(plain: &Rgba8, robed: &Rgba8) -> bool {
+    let (mut deep, mut changed, mut changed_deep) = (0.0, 0.0, 0.0);
+    for (a, b) in plain.data.iter().zip(&robed.data) {
+        let (a, b) = (rgb(a), rgb(b));
+        let (c, green) = (colourful(a), a[1] - a[2]);
+        let is_deep = c > ROBE_COLOUR && a[0] > a[1] && green > 0.27 * c && green < 0.75 * c;
+        deep += f64::from(u8::from(is_deep));
+        if colourful(b) - c > FACE_COLOUR {
+            changed += 1.0;
+            changed_deep += f64::from(u8::from(is_deep));
+        }
+    }
+    changed > 0.0 && deep >= ROBE_MIN * plain.data.len() as f64 && changed_deep >= ROBE_SHARE * changed
+}
+
 /// (a blown pixel is white whatever the light was)
 fn is_neutral(c: [f64; 3]) -> bool {
-    luminance(c) > 0.55 && brightest(c) <= BLOWN && brightest(c) - c[0].min(c[1]).min(c[2]) < 0.14
+    luminance(c) > NEUTRAL_LIGHT && brightest(c) <= BLOWN && colourful(c) < NEUTRAL_SPREAD
 }
 
 impl Measure {
@@ -204,23 +249,37 @@ pub struct Input {
     detector: Option<Arc<Detector>>,
     /// The largest face, as fractions of the picture.
     face: Option<[f32; 4]>,
+    /// The faces it is sure of, when it looked.
+    faces: Option<Vec<[f32; 4]>>,
 }
 
 /// The brightness of the middle of a face (`face` is x0, y0, x1, y1 as fractions of the picture), without hair and
 /// what is around it.
-fn face_brightness(img: &Rgba8, [x0, y0, x1, y1]: [f32; 4]) -> Option<f64> {
+fn face_brightness(img: &Rgba8, face: [f32; 4]) -> Option<f64> {
+    let lum = middle_of_face(img, face, 0.3, luminance);
+    lum.get(lum.len() / 2).copied()
+}
+
+/// How colourful the middle of a face is, with its forehead: half of it is below the first, all but a twentieth below the second.
+fn face_colour(img: &Rgba8, face: [f32; 4]) -> Option<[f64; 2]> {
+    let c = middle_of_face(img, face, 0.1, colourful);
+    Some([*c.get(c.len() / 2)?, *c.get(c.len() * 19 / 20)?])
+}
+
+/// `of` each pixel there from `top` of its height down, sorted.
+fn middle_of_face(img: &Rgba8, [x0, y0, x1, y1]: [f32; 4], top: f32, of: impl Fn([f64; 3]) -> f64) -> Vec<f64> {
     let span = |a: f32, b: f32, lo: f32, hi: f32, n: usize| {
         let at = |f: f32| (((a + (b - a) * f) * n as f32).max(0.0) as usize).min(n);
         at(lo)..(at(hi) + 1).min(n)
     };
     let columns = span(x0, x1, 0.25, 0.75, img.width);
-    let mut lum: Vec<f64> = span(y0, y1, 0.3, 0.75, img.height)
+    let mut values: Vec<f64> = span(y0, y1, top, 0.75, img.height)
         .filter_map(|y| img.data.get(y * img.width + columns.start..y * img.width + columns.end))
         .flatten()
-        .map(|p| luminance(rgb(p)))
+        .map(|p| of(rgb(p)))
         .collect();
-    let middle = lum.len() / 2;
-    (!lum.is_empty()).then(|| *lum.select_nth_unstable_by(middle, f64::total_cmp).1)
+    values.sort_unstable_by(f64::total_cmp);
+    values
 }
 
 /// The white balance as shot, and how far from it the picture may go.
@@ -228,13 +287,17 @@ struct Wb {
     info: lightcraft_pipeline::SourceInfo,
     mired: (f64, f64),
     tint: (f64, f64),
+    /// Where the light's tint can be.
+    light: (f64, f64),
 }
 
 impl Wb {
     fn new(info: lightcraft_pipeline::SourceInfo) -> Wb {
         let shot = 1e6 / info.as_shot_temp.max(1.0);
         let around = |v: f64, r: f64| (v - r, v + r);
-        Wb { mired: around(shot, WB_REACH.0), tint: around(info.as_shot_tint, WB_REACH.1), info }
+        let tint = info.as_shot_tint;
+        let light = (LIGHT_TINT.0.min(tint + LAMP_TINT), LIGHT_TINT.1.max(tint - LAMP_TINT));
+        Wb { mired: around(shot, WB_REACH.0), tint: around(tint, WB_REACH.1), light, info }
     }
 
     fn get(&self, s: &DevelopSettings) -> (f64, f64) {
@@ -259,9 +322,22 @@ impl Input {
     /// The photo as `settings` develop it, which it need not have yet.
     pub fn with(s: &mut Session, id: PhotoId, settings: Arc<DevelopSettings>) -> Option<Input> {
         let photo = s.catalog.photo(id).filter(|p| !p.is_video())?.clone();
+        // (the sample an earlier balance added is judged anew)
+        let mut settings = settings;
+        if settings.point_colors.iter().any(profiles::is_robe_sample) {
+            Arc::make_mut(&mut settings).point_colors.retain(|p| !profiles::is_robe_sample(p));
+        }
         let mut job = s.variant_job(id, &settings, EDGE)?;
         job.cache = None;
-        Some(Input { id, unedited: s.before_settings(&photo), settings, job, detector: detector(s).ok(), face: None })
+        Some(Input { id, unedited: s.before_settings(&photo), settings, job, detector: detector(s).ok(), face: None, faces: None })
+    }
+
+    /// Renders `s` with its long edge `edge`.
+    fn render_at(&mut self, s: &DevelopSettings, edge: usize) -> std::result::Result<Rgba8, String> {
+        let request = std::mem::replace(&mut self.job.request, RenderRequest { apply_crop: true, ..RenderRequest::fit(edge, edge) });
+        let img = self.render(s);
+        self.job.request = request;
+        img
     }
 
     fn render(&mut self, s: &DevelopSettings) -> std::result::Result<Rgba8, String> {
@@ -277,14 +353,12 @@ impl Input {
     /// The largest face in the photo. (Looked for in the unedited look, so balancing twice changes nothing.)
     fn find_face(&mut self) -> Option<[f32; 4]> {
         let detector = self.detector.take()?;
-        let small = std::mem::replace(&mut self.job.request, RenderRequest { apply_crop: true, ..RenderRequest::fit(FACE_EDGE, FACE_EDGE) });
         let unedited = self.unedited.clone();
-        let img = self.render(&unedited);
-        self.job.request = small;
-        let img = img.ok()?;
+        let img = self.render_at(&unedited, FACE_EDGE).ok()?;
         let rgb: Vec<u8> = img.data.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
         let faces = detector.detect(&rgb, img.width, img.height, &Options::default()).ok()?;
         let wide = |f: &[f32; 4]| f[2] - f[0];
+        self.faces = Some(faces.iter().filter(|f| f.score >= FACE_SURE).map(|f| [f.x0, f.y0, f.x1, f.y1]).collect());
         faces.iter().map(|f| [f.x0, f.y0, f.x1, f.y1]).filter(|f| wide(f) >= FACE_MIN).max_by(|a, b| wide(a).total_cmp(&wide(b)))
     }
 
@@ -318,7 +392,30 @@ impl Input {
                 break;
             }
         }
+        self.colour_robes(&mut s)?;
         Ok(s)
+    }
+
+    /// Adds the strongest of the look's robe samples that leaves every face as it is, when there are robes to colour.
+    fn colour_robes(&mut self, s: &mut DevelopSettings) -> std::result::Result<(), String> {
+        let samples = profiles::robe_samples(s);
+        let Some(faces) = self.faces.take().filter(|_| !samples.is_empty()) else { return Ok(()) };
+        let colours = |img: &Rgba8| -> Vec<[f64; 2]> { faces.iter().filter_map(|f| face_colour(img, *f)).collect() };
+        let plain = self.render_at(s, FACE_EDGE)?;
+        let before = colours(&plain);
+        for (i, sample) in samples.into_iter().enumerate() {
+            let mut with = s.clone();
+            with.point_colors.push(sample);
+            let robed = self.render_at(&with, FACE_EDGE)?;
+            if i == 0 && !robes_gain(&plain, &robed) {
+                break;
+            }
+            if before.iter().zip(colours(&robed)).all(|(a, b)| b[0] - a[0] <= FACE_COLOUR && b[1] - a[1] <= FACE_COLOUR) {
+                *s = with;
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// Moves Exposure to the mean brightness a frame like `base` should have, brighter when the face in it is darker than
@@ -375,16 +472,20 @@ impl Input {
         let mut shot = self.render(&s)?;
         let chosen: Vec<bool> = shot.data.iter().map(|p| is_neutral(rgb(p))).collect();
         let on = |i: &Rgba8| Measure::with_neutrals(i, |k, _| chosen.get(k).copied().unwrap_or(false));
-        if on(&shot).neutral < NEUTRAL_MIN {
+        let white = on(&shot).neutral;
+        if white < NEUTRAL_MIN {
             return Ok(());
         }
+        let more = WB_REACH.1 * ((white - TINT_WHITE.0) / (TINT_WHITE.1 - TINT_WHITE.0)).clamp(0.0, 1.0);
+        let light = (wb.light.0 - more, wb.light.1 + more);
         for _ in 0..WHITE_ROUNDS {
             let now = on(&shot);
-            if !now.neutral_off() {
+            let (mired, tint) = wb.get(&s);
+            if !now.neutral_off() && (light.0..=light.1).contains(&tint) {
                 break;
             }
-            // how much each control moves those very pixels is tried first, then the two are solved together
-            let (mired, tint) = wb.get(&s);
+            // how much each control moves those very pixels is tried first, then the two are solved together, and the
+            // temperature again for the tint a light can have
             // towards the middle of the reach, so the trial is never clamped away
             let probe = |v: f64, (lo, hi): (f64, f64), by: f64| if v > (lo + hi) / 2.0 { -by } else { by };
             let (dm, dt) = (probe(mired, wb.mired, 15.0), probe(tint, wb.tint, 10.0));
@@ -398,11 +499,12 @@ impl Input {
             let (rt, gt) = ((b.red_blue - now.red_blue) / dt, (b.green - now.green) / dt);
             let (er, eg) = (NEUTRAL.0 - now.red_blue, NEUTRAL.1 - now.green);
             let det = rm * gt - rt * gm;
-            if det.abs() < 1e-9 {
+            if det.abs() < 1e-9 || rm.abs() < 1e-9 {
                 break;
             }
             let before = s.clone();
-            wb.set(&mut s, mired + (er * gt - rt * eg) / det, tint + (rm * eg - er * gm) / det);
+            let to = (tint + (rm * eg - er * gm) / det).clamp(light.0, light.1);
+            wb.set(&mut s, mired + (er - rt * (to - tint)) / rm, to);
             if s == before {
                 break;
             }

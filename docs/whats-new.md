@@ -2,6 +2,13 @@
 
 ## 2026-12-28
 
+### Balance Photo: cleaner white, robes in full colour
+- Whites in halls of gold no longer end yellow-green: only truly white cloth, walls and windows set the white balance, and the tint stays
+  where lamps and daylight have it, unless most of the frame is white or the camera saw a lamp of another colour.
+- In **Warm & Rich**, monks' robes and oranges get their full golden orange instead of a pale peach. Balance Photo adds a Point Color sample
+  for it, which you can see and change in the Edit panel. It checks every face it finds first: where the sample would leave orange patches on
+  one it is weaker or left out. This needs the face detector (Settings).
+
 ### Balance Photo: brighter portraits, black clothes are not a night scene
 - With the face detector installed, a portrait (a large face) ends brighter than other frames; crowds, offerings and evening views
   stay calmer.
