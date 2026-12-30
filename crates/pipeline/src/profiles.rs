@@ -36,13 +36,13 @@ pub fn robe_samples(s: &DevelopSettings) -> Vec<PointColor> {
     if s.profile.id != WARM_RICH || k == 0.0 || s.point_colors.len() + LOOK_SAMPLES >= MAX_POINT_COLORS {
         return Vec::new();
     }
-    let sample = |(sat, range)| PointColor { sat_shift: sat * k, sat_range: range, hue_shift: ROBE.hue_shift * k, ..ROBE };
-    [(50.0, 40.0), (40.0, 30.0), (30.0, 22.0)].map(sample).into()
+    let sample = |(sat, sat_range, lum_range)| PointColor { sat_shift: sat * k, sat_range, lum_range, hue_shift: ROBE.hue_shift * k, ..ROBE };
+    [(50.0, 80.0, 100.0), (50.0, 60.0, 100.0), (50.0, 40.0, 75.0), (40.0, 30.0, 75.0), (30.0, 22.0, 75.0)].map(sample).into()
 }
 
 /// Whether `p` is one of [`robe_samples`].
 pub fn is_robe_sample(p: &PointColor) -> bool {
-    (p.lum, p.chroma, p.hue, p.hue_range, p.lum_range) == (ROBE.lum, ROBE.chroma, ROBE.hue, ROBE.hue_range, ROBE.lum_range)
+    (p.lum, p.chroma, p.hue, p.hue_range) == (ROBE.lum, ROBE.chroma, ROBE.hue, ROBE.hue_range)
 }
 
 /// Saffron as it comes out of the camera, bright and in shade.
@@ -226,6 +226,10 @@ mod tests {
             assert!(robed.1 > plain.1 && robed.1 <= last, "deeper, the strongest first: {plain:?} → {robed:?}");
             last = robed.1;
         }
+        // the paler lit side of an orange keeps up with the rest of it, instead of staying pink
+        let lit = |points| patch_of([0.7, 0.44, 0.26], &DevelopSettings { point_colors: points, ..look.clone() });
+        let (before, after) = (lit(vec![]), lit(robe_samples(&look)[..1].to_vec()));
+        assert!(after.1 > before.1 * 1.2, "{before:?} → {after:?}");
         assert!(robe_samples(&DevelopSettings::default()).is_empty(), "other looks have none");
     }
 

@@ -403,14 +403,21 @@ impl Input {
         let colours = |img: &Rgba8| -> Vec<[f64; 2]> { faces.iter().filter_map(|f| face_colour(img, *f)).collect() };
         let plain = self.render_at(s, FACE_EDGE)?;
         let before = colours(&plain);
-        for (i, sample) in samples.into_iter().enumerate() {
+        // (the weaker samples change too little else to tell whether there are robes: the last at full strength tells)
+        let full = samples.first().map(|p| p.sat_shift);
+        let mut robes = false;
+        for sample in samples {
+            let strong = Some(sample.sat_shift) == full;
+            if !robes && !strong {
+                break;
+            }
             let mut with = s.clone();
             with.point_colors.push(sample);
             let robed = self.render_at(&with, FACE_EDGE)?;
-            if i == 0 && !robes_gain(&plain, &robed) {
-                break;
+            if strong {
+                robes = robes_gain(&plain, &robed);
             }
-            if before.iter().zip(colours(&robed)).all(|(a, b)| b[0] - a[0] <= FACE_COLOUR && b[1] - a[1] <= FACE_COLOUR) {
+            if robes && before.iter().zip(colours(&robed)).all(|(a, b)| b[0] - a[0] <= FACE_COLOUR && b[1] - a[1] <= FACE_COLOUR) {
                 *s = with;
                 break;
             }
