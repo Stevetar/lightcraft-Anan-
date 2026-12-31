@@ -367,7 +367,10 @@ fn a_photo_in_the_sun_keeps_its_warmth_and_its_orange() {
     let (sun, lamps) = (run(&calm, Some(13.0)), run(&calm, Some(4.0)));
     assert!(sun.wb.temp > lamps.wb.temp, "{:?} {:?}", sun.wb, lamps.wb);
     assert!(sun.mixer.orange.sat > lamps.mixer.orange.sat && lamps.mixer.orange.sat == calm.mixer.orange.sat);
-    assert_eq!(run(&sun, Some(13.0)).mixer, sun.mixer, "a second balance adds nothing");
+    let skin = |s: &DevelopSettings| s.point_colors.iter().filter(|p| profiles::is_skin_sample(p)).count();
+    assert_eq!((skin(&sun), skin(&lamps)), (1, 0), "skin gets its own colour in the sun");
+    let again = run(&sun, Some(13.0));
+    assert_eq!((again.mixer, again.point_colors), (sun.mixer, sun.point_colors), "a second balance adds nothing");
     let plain = DevelopSettings::default();
     assert_eq!(run(&plain, Some(13.0)).mixer, plain.mixer, "other looks keep their colours");
 }

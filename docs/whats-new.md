@@ -7,6 +7,8 @@
   bright oranges and robes keep an even orange. Photos you have already edited stay as they are; Update to Current Process gives them this.
 - Balance Photo: a dark hall behind people in the sun stays black instead of turning into purple haze, and white shirts in the sun lose
   their trace of pink.
+- Balance Photo: in **Warm & Rich**, skin in full sun keeps its tan instead of turning pale and pink. A Point Color sample of that skin
+  replaces the look's own; change or remove it like any other.
 
 ### Balance Photo: sunlight keeps its warmth
 - Balance Photo now reads from the exposure how bright the light was. Photos taken in the sun stay close to the camera's own white balance

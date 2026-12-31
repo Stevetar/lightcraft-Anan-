@@ -16,7 +16,7 @@
 use std::sync::Arc;
 
 use lightcraft_catalog::{Op, PhotoId};
-use lightcraft_develop::{DevelopSettings, Treatment, WbMode};
+use lightcraft_develop::{DevelopSettings, PointColor, Treatment, WbMode};
 use lightcraft_faces::yunet::{Detector, Options};
 use lightcraft_pipeline::{RenderRequest, profiles};
 use lightcraft_raster::Rgba8;
@@ -120,11 +120,17 @@ const LAMP_ORANGE: f64 = 80.0;
 const SUN_ORANGE_LUM: f64 = 0.0;
 const LAMP_ORANGE_LUM: f64 = 10.0;
 const SUN_YELLOW: f64 = -15.0;
+/// The look calms skin for the light of lamps, which leaves it pale and pink in full sun. There it has these shifts instead
+/// (hue, saturation, luminance, and a variance that evens it out), in front of a dark hall the second ones: more is lost
+/// of its colour.
+const SUN_SKIN: [[f64; 4]; 2] = [[-5.0, -5.0, -20.0, -35.0], [-5.0, 22.0, -20.0, -35.0]];
+/// The most orange Hue in front of a dark hall: the look turns oranges yellow, there too far.
+const DARK_HALL_ORANGE_HUE: f64 = -30.0;
 /// How much greener than its whites say a photo in the sun ends: their trace of pink shows on shirts there.
 const SUN_TINT: f64 = -4.0;
 /// Black behind people in the sun is a dark hall, not a night sky: it stays black, the frame ends this much darker than a
 /// night frame, and Highlights and Shadows hold what the sun is on and what it is not.
-const DARK_HALL: f64 = 0.05;
+const DARK_HALL: f64 = 0.07;
 const DARK_HALL_LIGHT: (f64, f64) = (-100.0, 100.0);
 /// How much (mired) of the light's warmth the whites keep at least.
 const WARMTH: f64 = 2.0;
@@ -301,6 +307,11 @@ fn sun_in(light: f64) -> f64 {
     ((light - LAMPS_TO_SUN.0) / (LAMPS_TO_SUN.1 - LAMPS_TO_SUN.0)).clamp(0.0, 1.0)
 }
 
+/// Whether Balance Photo added this sample.
+fn is_ours(p: &PointColor) -> bool {
+    profiles::is_robe_sample(p) || profiles::is_skin_sample(p)
+}
+
 /// How much cooler than as shot (mired) a photo taken in light this bright ends.
 fn cooler_in(light: f64) -> f64 {
     COOLER_LAMPS + (COOLER_SUN - COOLER_LAMPS) * sun_in(light)
@@ -378,10 +389,10 @@ impl Input {
     /// The photo as `settings` develop it, which it need not have yet.
     pub fn with(s: &mut Session, id: PhotoId, settings: Arc<DevelopSettings>) -> Option<Input> {
         let photo = s.catalog.photo(id).filter(|p| !p.is_video())?.clone();
-        // (the sample an earlier balance added is judged anew)
+        // (the samples an earlier balance added are judged anew)
         let mut settings = settings;
-        if settings.point_colors.iter().any(profiles::is_robe_sample) {
-            Arc::make_mut(&mut settings).point_colors.retain(|p| !profiles::is_robe_sample(p));
+        if settings.point_colors.iter().any(is_ours) {
+            Arc::make_mut(&mut settings).point_colors.retain(|p| !is_ours(p));
         }
         let mut job = s.variant_job(id, &settings, EDGE)?;
         job.cache = None;
@@ -447,6 +458,14 @@ impl Input {
             m.orange.sat = m.orange.sat.max((SUN_ORANGE - LAMP_ORANGE * (1.0 - sun)).round());
             m.orange.lum = m.orange.lum.min((LAMP_ORANGE_LUM + (SUN_ORANGE_LUM - LAMP_ORANGE_LUM) * sun).round());
             m.yellow.hue = m.yellow.hue.min((SUN_YELLOW * sun).round());
+            if sun >= 1.0 {
+                let hall = self.dark_hall(&base);
+                if hall {
+                    m.orange.hue = m.orange.hue.min(DARK_HALL_ORANGE_HUE);
+                }
+                let skin = profiles::skin_sample(&s, SUN_SKIN[usize::from(hall)]);
+                s.point_colors.extend(skin);
+            }
             img = self.render(&s)?;
         }
         let wb = (s.treatment == Treatment::Color).then(|| Wb::new(info));
@@ -461,7 +480,10 @@ impl Input {
                 break;
             }
         }
-        self.colour_robes(&mut s)?;
+        // (in full sun oranges have their colour already, and a robe sample stains necks)
+        if self.light.is_none_or(|light| sun_in(light) < 1.0) || self.faces.as_ref().is_some_and(Vec::is_empty) {
+            self.colour_robes(&mut s)?;
+        }
         Ok(s)
     }
 
@@ -478,20 +500,22 @@ impl Input {
         // (the weaker samples change too little else to tell whether there are robes: the last at full strength tells)
         let full = samples.first().map(|p| p.sat_shift);
         let mut robes = false;
+        // (before the skin, which would take the colour out of them)
+        let at = s.point_colors.iter().position(profiles::is_skin_sample).unwrap_or(s.point_colors.len());
         for sample in samples {
             let strong = Some(sample.sat_shift) == full;
             if !robes && !strong {
                 break;
             }
             let mut with = s.clone();
-            with.point_colors.push(sample);
+            with.point_colors.insert(at, sample);
             let robed = self.render_at(&with, FACE_EDGE)?;
             if strong {
                 robes = robes_gain(&plain, &robed);
             }
             if robes && !faces.iter().any(|f| stains_face(&plain, &robed, *f)) {
                 *s = with;
-                if let (true, Some(p)) = (faces.is_empty(), s.point_colors.last_mut()) {
+                if let (true, Some(p)) = (faces.is_empty(), s.point_colors.get_mut(at)) {
                     *p = profiles::wide_robe_sample(*p);
                 }
                 break;

@@ -99,20 +99,7 @@ fn warm_rich(s: &DevelopSettings) -> Cow<'_, DevelopSettings> {
     add_wheel(&mut e.grading.shadows, 235.0, 8.0 * k);
     // (each a wide range: a narrow one splits a fabric, or a face and its neck, into patches)
     let points: [PointColor; LOOK_SAMPLES] = [
-        // skin, fair to tanned: calmer, as far as the deepest. It comes before saffron, which would lift the brightest
-        // skin out of this range and leave orange patches on a forehead, and ends before the hue of robes. (Its hue
-        // makes up for the turn towards yellow the oranges take above.)
-        PointColor {
-            lum: 0.71,
-            chroma: 0.05,
-            hue: 44.0,
-            hue_shift: -20.0,
-            sat_shift: -36.0,
-            hue_range: 40.0,
-            sat_range: 100.0,
-            lum_range: 76.0,
-            ..Default::default()
-        },
+        SKIN,
         // bright saffron and gold: deeper, and towards yellow, not peach
         PointColor { lum: 0.84, chroma: 0.14, hue: 67.0, hue_shift: 11.0, sat_shift: 42.0, sat_range: 63.0, ..Default::default() },
         // pink fabric: deeper
@@ -144,13 +131,44 @@ fn warm_rich(s: &DevelopSettings) -> Cow<'_, DevelopSettings> {
     ];
     // the user's own samples come first and keep their numbers; past the limit the look goes without
     let room = MAX_POINT_COLORS.saturating_sub(e.point_colors.len());
-    e.point_colors.extend(points.into_iter().take(room).map(|p| PointColor {
+    let own_skin = e.point_colors.iter().any(is_skin_sample);
+    e.point_colors.extend(points.into_iter().filter(|p| !(own_skin && is_skin_sample(p))).take(room).map(|p| PointColor {
         hue_shift: p.hue_shift * k,
         sat_shift: p.sat_shift * k,
         lum_shift: p.lum_shift * k,
         ..p
     }));
     Cow::Owned(e)
+}
+
+/// Skin, fair to tanned: calmer, as far as the deepest. It comes before saffron, which would lift the brightest skin out of
+/// this range and leave orange patches on a forehead, and ends before the hue of robes. (Its hue makes up for the turn
+/// towards yellow the oranges take in [`warm_rich`].)
+const SKIN: PointColor = PointColor {
+    lum: 0.71,
+    chroma: 0.05,
+    hue: 44.0,
+    hue_shift: -20.0,
+    sat_shift: -36.0,
+    lum_shift: 0.0,
+    variance: 0.0,
+    range: 50.0,
+    hue_range: 40.0,
+    sat_range: 100.0,
+    lum_range: 76.0,
+};
+
+/// The look's skin with other shifts, to take its place in light it does not suit; none in other looks.
+pub fn skin_sample(s: &DevelopSettings, [hue, sat, lum, variance]: [f64; 4]) -> Option<PointColor> {
+    let k = (s.profile.amount / 100.0).clamp(0.0, 1.0);
+    let sample = PointColor { hue_shift: hue * k, sat_shift: sat * k, lum_shift: lum * k, variance: variance * k, ..SKIN };
+    (s.profile.id == WARM_RICH && k > 0.0).then_some(sample)
+}
+
+/// Whether `p` is a sample of the look's skin. One of the user's own takes the place of the look's: a second one on top
+/// would part a face into patches.
+pub fn is_skin_sample(p: &PointColor) -> bool {
+    (p.lum, p.chroma, p.hue, p.hue_range) == (SKIN.lum, SKIN.chroma, SKIN.hue, SKIN.hue_range)
 }
 
 /// Adds a tint to a colour-grading wheel as a colour vector, so it combines with the user's.
@@ -218,6 +236,19 @@ mod tests {
             let bright = fold(v);
             assert!(bright.0 > mid.0 - 3.0 && bright.1 > mid.1 * 0.8, "{v}: neither pink nor pale: {mid:?} → {bright:?}");
         }
+    }
+
+    /// A skin sample of the user's takes the place of the look's own, so skin keeps the colour it asks for.
+    #[test]
+    fn a_skin_sample_replaces_the_looks_own() {
+        let mut s = DevelopSettings::default();
+        s.profile.id = WARM_RICH.into();
+        let skin = |s: &DevelopSettings| patch_of([0.55, 0.36, 0.27], s).1;
+        let look = skin(&s);
+        s.point_colors.extend(skin_sample(&s, [SKIN.hue_shift, SKIN.sat_shift, 0.0, 0.0]));
+        assert!((skin(&s) - look).abs() < 0.5, "the look's own shifts change nothing");
+        s.point_colors = skin_sample(&s, [SKIN.hue_shift, 0.0, 0.0, 0.0]).into_iter().collect();
+        assert!(skin(&s) > look, "less calm, more colour");
     }
 
     /// A camera's own look bleaches bright colours. A robe in the sun comes through that orange, not pink;
