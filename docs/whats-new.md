@@ -1,5 +1,13 @@
 # What's new in LightCraft
 
+## 2026-12-31
+
+### Balance Photo: sunlight keeps its warmth
+- Balance Photo now reads from the exposure how bright the light was. Photos taken in the sun stay close to the camera's own white balance
+  instead of turning blue; photos by lamplight are still cooled. Photos taken with flash or without exposure data are balanced as before.
+- In **Warm & Rich**, robes and skin in the sun keep their orange: where a preset lowers Orange Saturation, Balance Photo raises it again
+  for photos in the sun, never for those under lamps. You can see and change it in the Color Mixer.
+
 ## 2026-12-28
 
 ### Balance Photo: true blues and greys, no orange dots on skin

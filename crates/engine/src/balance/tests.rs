@@ -12,6 +12,9 @@ use crate::media::SourceLevel;
 fn photo(top: f32, cast: [f32; 3], sky: f32) -> (Session, PhotoId) {
     let mut s = Session::with_demo();
     let id = s.visible_cloned()[0];
+    // (the exposure is the demo photo's, not this picture's)
+    let meta = lightcraft_catalog::Meta { iso: None, ..s.catalog.photo(id).unwrap().meta.clone() };
+    s.catalog.apply(Op::SetMeta { id, meta: Box::new(meta) }).unwrap();
     let (w, h) = (96, 64);
     let mut img = lightcraft_raster::Rgb32f::new(w, h);
     for (i, px) in img.data.iter_mut().enumerate() {
@@ -351,4 +354,49 @@ fn robes_get_their_colour_where_faces_allow_it() {
 fn hands_are_no_robe() {
     let mut run = robed_scene([0.06; 3]);
     assert!(run(&warm_rich(), Some(Vec::new())).point_colors.is_empty());
+}
+
+/// A camera leaves lamps much of their warmth and sun next to none: the same cream cloth ends warmer when the exposure says
+/// it was lit by the sun. The sun also fades robes, and there the look for ceremonies gets back the orange a preset took.
+#[test]
+fn a_photo_in_the_sun_keeps_its_warmth_and_its_orange() {
+    let (mut s, id) = photo(0.5, [1.06, 1.0, 0.9], 0.0);
+    let mut calm = warm_rich();
+    calm.mixer.orange.sat = -20.0;
+    let mut run = |look: &DevelopSettings, light| Input { light, ..Input::with(&mut s, id, Arc::new(look.clone())).unwrap() }.run().unwrap();
+    let (sun, lamps) = (run(&calm, Some(13.0)), run(&calm, Some(4.0)));
+    assert!(sun.wb.temp > lamps.wb.temp, "{:?} {:?}", sun.wb, lamps.wb);
+    assert!(sun.mixer.orange.sat > lamps.mixer.orange.sat && lamps.mixer.orange.sat == calm.mixer.orange.sat);
+    assert_eq!(run(&sun, Some(13.0)).mixer, sun.mixer, "a second balance adds nothing");
+    let plain = DevelopSettings::default();
+    assert_eq!(run(&plain, Some(13.0)).mixer, plain.mixer, "other looks keep their colours");
+}
+
+/// Sun or not, white that is blue as shot is the camera's error, and is put right.
+#[test]
+fn a_blue_cast_in_the_sun_gets_warmer() {
+    let (mut s, id) = photo(0.7, [0.9, 1.0, 1.12], 0.0);
+    let settings = Input { light: Some(13.0), ..Input::new(&mut s, id).unwrap() }.run().unwrap();
+    assert!(settings.wb.temp > 5200.0, "{:?}", settings.wb);
+}
+
+/// A flash is a light of its own: the exposure then says nothing about the scene's.
+#[test]
+fn the_exposure_tells_how_bright_the_light_was() {
+    let shot = |shutter: &str, iso| lightcraft_catalog::Meta { aperture: Some(2.8), shutter: shutter.into(), iso: Some(iso), ..Default::default() };
+    assert!(light_value(&shot("1/1000", 100)) > light_value(&shot("1/100", 1600)));
+    assert_eq!(light_value(&lightcraft_catalog::Meta { flash: Some(true), ..shot("1/200", 400) }), None);
+    assert_eq!(light_value(&shot("", 100)), None);
+}
+
+/// The sun on one cheek: orange there is a patch, though the rest of the face stays as it is.
+#[test]
+fn orange_on_one_cheek_is_a_stain() {
+    let img = |cheek: [u8; 4]| {
+        let data = (0..1600).map(|i| if i % 40 >= 32 { cheek } else { [220, 170, 140, 255] }).collect();
+        Rgba8 { width: 40, height: 40, data }
+    };
+    let (plain, face) = (img([240, 190, 150, 255]), [0.0, 0.0, 1.0, 1.0]);
+    assert!(stains_face(&plain, &img([250, 170, 60, 255]), face));
+    assert!(!stains_face(&plain, &plain, face));
 }

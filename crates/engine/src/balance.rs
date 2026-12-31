@@ -10,7 +10,8 @@
 //!
 //! In the Warm & Rich look the photo also gets a Point Color sample that gives robes and oranges their full colour. The
 //! look alone keeps them pale, as their colour is also that of skin in warm light. The sample is only as strong as the
-//! faces found in the photo allow, and without the face detector there is none.
+//! faces found in the photo allow, and without the face detector there is none. In the sun,
+//! which fades them, their Orange Saturation is raised too.
 
 use std::sync::Arc;
 
@@ -104,6 +105,17 @@ const TINT_WHITE: (f64, f64) = (0.3, 0.6);
 /// Cameras leave a scene much of its light's warmth, which turns blues to lavender and greys to mauve. A photo ends about
 /// this much (mired) cooler than as shot, but never cooler than makes its whites clean: half way between the two.
 const COOLER: f64 = 65.0;
+/// Where the exposure tells how bright the light was, that says how much of its warmth a camera leaves: next to none in
+/// sun, most under lamps. The light values (EV at ISO 100) of lamps and of sun, how much cooler (mired) a photo then ends
+/// in each, and how much the whites have a say.
+const LAMPS_TO_SUN: (f64, f64) = (5.5, 10.5);
+const COOLER_LAMPS: f64 = 75.0;
+const COOLER_SUN: f64 = 6.0;
+const WHITES_SAY: f64 = 0.25;
+/// Presets calm orange for skin under lamps. In sun, skin has no orange to spare and robes look faded: there the look for
+/// ceremonies has at least this Orange Saturation, and this much less by the light of lamps.
+const SUN_ORANGE: f64 = 12.0;
+const LAMP_ORANGE: f64 = 80.0;
 /// How much (mired) of the light's warmth the whites keep at least.
 const WARMTH: f64 = 2.0;
 /// How much cooler than as shot (mired) whites are looked for. Under the light as shot real white is cream and bluish
@@ -115,9 +127,10 @@ const WB_TOLERANCE: (f64, f64) = (3.0, 1.5);
 const WB_REACH: (f64, f64) = (120.0, 20.0);
 /// How sure the detector must be of a face that holds the robes' colour back: less sure ones are often folds of a robe.
 const FACE_SURE: f32 = 0.7;
-/// How much more colourful (brightest minus darkest channel) robes may make a face, over all and where it is most
-/// colourful: more shows as orange patches.
+/// How much more colourful (brightest minus darkest channel) a pixel must get for robes' colour to show there, and the part
+/// of a face where it may: more shows as orange patches, most often on a cheek the sun is on.
 const FACE_COLOUR: f64 = 0.05;
+const FACE_STAIN: f64 = 0.01;
 /// A robe or an orange has folds or a shaded side this colourful in the plain look, skin hardly any. They must cover this
 /// part of the frame, and this part of what the robe sample changes: else it would only colour hands and arms.
 const ROBE_COLOUR: f64 = 0.65;
@@ -257,6 +270,8 @@ pub struct Input {
     pub settings: Arc<DevelopSettings>,
     unedited: DevelopSettings,
     job: RenderJob,
+    /// How bright the light was (EV at ISO 100), when the exposure tells.
+    light: Option<f64>,
     /// Finds the faces, when the user has downloaded it.
     detector: Option<Arc<Detector>>,
     /// The largest face, as fractions of the picture.
@@ -265,33 +280,52 @@ pub struct Input {
     faces: Option<Vec<[f32; 4]>>,
 }
 
+/// How bright the light was (EV at ISO 100) that `meta`'s exposure was right for. Unknown with flash, which is a light of its own.
+fn light_value(meta: &lightcraft_catalog::Meta) -> Option<f64> {
+    let (n, t, iso) = (f64::from(meta.aperture?), meta.shutter_seconds()?, f64::from(meta.iso?));
+    Some((n * n / t * 100.0 / iso).log2()).filter(|v| v.is_finite() && meta.flash != Some(true))
+}
+
+/// How much of light this bright (EV at ISO 100) is sun: from 0, lamps, to 1.
+fn sun_in(light: f64) -> f64 {
+    ((light - LAMPS_TO_SUN.0) / (LAMPS_TO_SUN.1 - LAMPS_TO_SUN.0)).clamp(0.0, 1.0)
+}
+
+/// How much cooler than as shot (mired) a photo taken in light this bright ends.
+fn cooler_in(light: f64) -> f64 {
+    COOLER_LAMPS + (COOLER_SUN - COOLER_LAMPS) * sun_in(light)
+}
+
 /// The brightness of the middle of a face (`face` is x0, y0, x1, y1 as fractions of the picture), without hair and
 /// what is around it.
 fn face_brightness(img: &Rgba8, face: [f32; 4]) -> Option<f64> {
-    let lum = middle_of_face(img, face, 0.3, luminance);
+    let mut lum: Vec<f64> = pixels_of_face(img, face, 0.3, 0.25).map(luminance).collect();
+    lum.sort_unstable_by(f64::total_cmp);
     lum.get(lum.len() / 2).copied()
 }
 
-/// How colourful the middle of a face is, with its forehead: half of it is below the first, all but a twentieth below the second.
-fn face_colour(img: &Rgba8, face: [f32; 4]) -> Option<[f64; 2]> {
-    let c = middle_of_face(img, face, 0.1, colourful);
-    Some([*c.get(c.len() / 2)?, *c.get(c.len() * 19 / 20)?])
+/// Whether `robed` colours more than a speck of the face in `plain` (the same picture), from cheek to cheek.
+fn stains_face(plain: &Rgba8, robed: &Rgba8, face: [f32; 4]) -> bool {
+    let of = |img| pixels_of_face(img, face, 0.1, 0.1).map(colourful);
+    let (mut all, mut stained) = (0.0, 0.0);
+    for (a, b) in of(plain).zip(of(robed)) {
+        all += 1.0;
+        stained += f64::from(u8::from(b - a > FACE_COLOUR));
+    }
+    stained > FACE_STAIN * all
 }
 
-/// `of` each pixel there from `top` of its height down, sorted.
-fn middle_of_face(img: &Rgba8, [x0, y0, x1, y1]: [f32; 4], top: f32, of: impl Fn([f64; 3]) -> f64) -> Vec<f64> {
+/// The pixels there from `top` of its height down to the mouth, without `side` of its width on either side.
+fn pixels_of_face(img: &Rgba8, [x0, y0, x1, y1]: [f32; 4], top: f32, side: f32) -> impl Iterator<Item = [f64; 3]> {
     let span = |a: f32, b: f32, lo: f32, hi: f32, n: usize| {
         let at = |f: f32| (((a + (b - a) * f) * n as f32).max(0.0) as usize).min(n);
         at(lo)..(at(hi) + 1).min(n)
     };
-    let columns = span(x0, x1, 0.25, 0.75, img.width);
-    let mut values: Vec<f64> = span(y0, y1, top, 0.75, img.height)
-        .filter_map(|y| img.data.get(y * img.width + columns.start..y * img.width + columns.end))
+    let columns = span(x0, x1, side, 1.0 - side, img.width);
+    span(y0, y1, top, 0.75, img.height)
+        .filter_map(move |y| img.data.get(y * img.width + columns.start..y * img.width + columns.end))
         .flatten()
-        .map(|p| of(rgb(p)))
-        .collect();
-    values.sort_unstable_by(f64::total_cmp);
-    values
+        .map(rgb)
 }
 
 /// The white balance as shot, and how far from it the picture may go.
@@ -341,7 +375,8 @@ impl Input {
         }
         let mut job = s.variant_job(id, &settings, EDGE)?;
         job.cache = None;
-        Some(Input { id, unedited: s.before_settings(&photo), settings, job, detector: detector(s).ok(), face: None, faces: None })
+        let light = light_value(&photo.meta);
+        Some(Input { id, unedited: s.before_settings(&photo), settings, job, light, detector: detector(s).ok(), face: None, faces: None })
     }
 
     /// Renders `s` with its long edge `edge`.
@@ -392,6 +427,10 @@ impl Input {
             SourceRef::Loaded(l) => l.info_or(self.job.info.clone()),
             _ => self.job.info.clone(),
         };
+        if let (Some(sun), false) = (self.light.map(sun_in).filter(|sun| *sun > 0.0), profiles::robe_samples(&s).is_empty()) {
+            s.mixer.orange.sat = s.mixer.orange.sat.max((SUN_ORANGE - LAMP_ORANGE * (1.0 - sun)).round());
+            img = self.render(&s)?;
+        }
         let wb = (s.treatment == Treatment::Color).then(|| Wb::new(info));
         // brightness decides which pixels are bright neutrals, and the white balance moves the brightness a little
         for _ in 0..PASSES {
@@ -412,9 +451,7 @@ impl Input {
     fn colour_robes(&mut self, s: &mut DevelopSettings) -> std::result::Result<(), String> {
         let samples = profiles::robe_samples(s);
         let Some(faces) = self.faces.take().filter(|_| !samples.is_empty()) else { return Ok(()) };
-        let colours = |img: &Rgba8| -> Vec<[f64; 2]> { faces.iter().filter_map(|f| face_colour(img, *f)).collect() };
         let plain = self.render_at(s, FACE_EDGE)?;
-        let before = colours(&plain);
         // (the weaker samples change too little else to tell whether there are robes: the last at full strength tells)
         let full = samples.first().map(|p| p.sat_shift);
         let mut robes = false;
@@ -429,7 +466,7 @@ impl Input {
             if strong {
                 robes = robes_gain(&plain, &robed);
             }
-            if robes && before.iter().zip(colours(&robed)).all(|(a, b)| b[0] - a[0] <= FACE_COLOUR && b[1] - a[1] <= FACE_COLOUR) {
+            if robes && !faces.iter().any(|f| stains_face(&plain, &robed, *f)) {
                 *s = with;
                 if let (true, Some(p)) = (faces.is_empty(), s.point_colors.last_mut()) {
                     *p = profiles::wide_robe_sample(*p);
@@ -511,7 +548,7 @@ impl Input {
             }
         }
         if white < NEUTRAL_MIN {
-            return self.set_white(photo, wb, (shot_mired + COOLER, shot_tint.clamp(LIGHT_TINT.0, LIGHT_TINT.1)), img);
+            return self.set_white(photo, wb, (shot_mired + self.light.map_or(COOLER, cooler_in), shot_tint.clamp(LIGHT_TINT.0, LIGHT_TINT.1)), img);
         }
         let on = |i: &Rgba8| Measure::with_neutrals(i, |k, _| chosen.get(k).copied().unwrap_or(false));
         // (cooled, a clean white is a little blue: it counts here all the same)
@@ -554,7 +591,13 @@ impl Input {
             shot = self.render(&s)?;
         }
         let (solved, tint) = wb.get(&s);
-        let mired = if gold { solved } else { (solved - WARMTH).min((solved + shot_mired + COOLER) / 2.0) };
+        let mired = match self.light {
+            // (whites that are blue as shot say the camera erred, whatever the light)
+            Some(_) if solved < shot_mired => solved - WARMTH,
+            Some(light) => solved + (1.0 - WHITES_SAY) * (shot_mired + cooler_in(light) - solved),
+            None if gold => solved,
+            None => (solved - WARMTH).min((solved + shot_mired + COOLER) / 2.0),
+        };
         self.set_white(photo, wb, (mired, tint), img)
     }
 
