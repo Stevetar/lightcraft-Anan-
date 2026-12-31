@@ -36,18 +36,25 @@ pub fn robe_samples(s: &DevelopSettings) -> Vec<PointColor> {
     if s.profile.id != WARM_RICH || k == 0.0 || s.point_colors.len() + LOOK_SAMPLES >= MAX_POINT_COLORS {
         return Vec::new();
     }
-    let sample = |(sat, sat_range, lum_range)| PointColor { sat_shift: sat * k, sat_range, lum_range, hue_shift: ROBE.hue_shift * k, ..ROBE };
-    [(50.0, 80.0, 100.0), (50.0, 60.0, 100.0), (50.0, 40.0, 75.0), (40.0, 30.0, 75.0), (30.0, 22.0, 75.0)].map(sample).into()
+    let sample = |(sat, sat_range)| PointColor { sat_shift: sat * k, sat_range, hue_shift: ROBE.hue_shift * k, ..ROBE };
+    [(35.0, 80.0), (35.0, 60.0), (35.0, 40.0), (28.0, 30.0), (20.0, 22.0)].map(sample).into()
 }
 
-/// Whether `p` is one of [`robe_samples`].
+/// The strongest of [`robe_samples`] for a photo without faces: it reaches into the shade of robes and oranges as well,
+/// where skin in shade would turn orange too.
+pub fn wide_robe_sample(p: PointColor) -> PointColor {
+    PointColor { lum: 0.76, lum_range: 100.0, sat_shift: p.sat_shift * 50.0 / 35.0, ..p }
+}
+
+/// Whether `p` is one of [`robe_samples`] or a [`wide_robe_sample`].
 pub fn is_robe_sample(p: &PointColor) -> bool {
-    (p.lum, p.chroma, p.hue, p.hue_range) == (ROBE.lum, ROBE.chroma, ROBE.hue, ROBE.hue_range)
+    (p.chroma, p.hue, p.hue_range) == (ROBE.chroma, ROBE.hue, ROBE.hue_range)
 }
 
-/// Saffron as it comes out of the camera, bright and in shade.
+/// Saffron in the light, as it comes out of the camera. Centred on anything darker it takes hold of skin in shade, where
+/// each grain of noise or stubble under a jaw then turns orange or not.
 const ROBE: PointColor = PointColor {
-    lum: 0.76,
+    lum: 0.86,
     chroma: 0.155,
     hue: 62.0,
     hue_shift: 14.0,
@@ -57,7 +64,7 @@ const ROBE: PointColor = PointColor {
     range: 50.0,
     hue_range: 55.0,
     sat_range: 0.0,
-    lum_range: 75.0,
+    lum_range: 60.0,
 };
 
 /// How many samples [`warm_rich`] adds.
@@ -231,6 +238,22 @@ mod tests {
         let (before, after) = (lit(vec![]), lit(robe_samples(&look)[..1].to_vec()));
         assert!(after.1 > before.1 * 1.2, "{before:?} → {after:?}");
         assert!(robe_samples(&DevelopSettings::default()).is_empty(), "other looks have none");
+    }
+
+    /// The skin under a jaw is as deep as a pale robe. Were it in the robe samples' range, noise and stubble there would
+    /// flip between skin and orange from one pixel to the next.
+    #[test]
+    fn robe_samples_leave_skin_in_shade_smooth() {
+        let look = DevelopSettings { profile: lightcraft_develop::Profile { id: WARM_RICH.into(), ..Default::default() }, ..Default::default() };
+        let robed = DevelopSettings { point_colors: robe_samples(&look)[..1].to_vec(), ..look.clone() };
+        for v in [0.15, 0.2, 0.3] {
+            for green in [0.42, 0.5] {
+                // from pale to deep, a little at a time
+                let shades = (0..=12u8).map(|i| [v, v * green, v * green * (0.85 - 0.06 * f32::from(i))]);
+                let gains: Vec<f64> = shades.map(|skin| patch_of(skin, &robed).1 - patch_of(skin, &look).1).collect();
+                assert!(gains.windows(2).all(|two| (two[1] - two[0]).abs() < 10.0), "{v} {green}: {gains:.0?}");
+            }
+        }
     }
 
     /// A cheek is redder and deeper than the forehead: calming one but not the other makes a face patchy.

@@ -2,6 +2,13 @@
 
 ## 2026-12-28
 
+### Balance Photo: true blues and greys, no orange dots on skin
+- Blue jeans, grey shirts and white cloth no longer lean lavender or pink: whites are looked for under a light somewhat cooler than the
+  camera's, and a photo ends cooler than before.
+- A preset's own white balance no longer stays on photos with nothing white in them: they get one from their own light.
+- In **Warm & Rich**, the colour for monks' robes leaves skin in shade alone, so cheeks and jaws no longer show scattered orange dots.
+  Photos without faces keep the wider range, for oranges and offerings.
+
 ### Balance Photo: cleaner white, robes in full colour
 - Whites in halls of gold no longer end yellow-green: only truly white cloth, walls and windows set the white balance, and the tint stays
   where lamps and daylight have it, unless most of the frame is white or the camera saw a lamp of another colour.

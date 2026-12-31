@@ -89,23 +89,30 @@ const NEUTRAL: (f64, f64) = (-0.055, -0.02);
 /// cream, pale flowers or skin.
 const NEUTRAL_LIGHT: f64 = 0.6;
 const NEUTRAL_SPREAD: f64 = 0.1;
+/// The same for a clean white seen in the first of the cooler lights of `WHITE_AT`.
+const WHITE_SPREAD: f64 = 0.13;
 /// The part of the frame such pixels must cover to say anything about the light.
 const NEUTRAL_MIN: f64 = 0.03;
 /// Where the tint ends when neutrals set it. Lamps and daylight lie near the same line; a tint far off it comes from
 /// coloured things (gold makes whites yellow-green), not from the light.
-const LIGHT_TINT: (f64, f64) = (1.0, 5.0);
+const LIGHT_TINT: (f64, f64) = (-3.0, 2.0);
 /// Unless the camera read a tint further off than this: that is a lamp of its own colour, and the tint ends near it.
 const LAMP_TINT: f64 = 12.0;
-/// And the more of the frame is white, the more its own tint counts: from this part on, up to wholly at the second.
+/// And the more of the frame is white, the more its own tint counts: from this part on, up to wholly at the second. (But
+/// towards magenta, which shows on white cloth and skin first, no further than half the magenta the camera itself gave.)
 const TINT_WHITE: (f64, f64) = (0.3, 0.6);
-/// Bright neutrals ask for a white that looks cold on skin and gold. A photo they would cool ends half way between that
-/// and this much (mired) cooler than as shot, which keeps some of the light's own warmth and neighbours alike.
-const COOLER: f64 = 20.0;
+/// Cameras leave a scene much of its light's warmth, which turns blues to lavender and greys to mauve. A photo ends about
+/// this much (mired) cooler than as shot, but never cooler than makes its whites clean: half way between the two.
+const COOLER: f64 = 65.0;
+/// How much (mired) of the light's warmth the whites keep at least.
+const WARMTH: f64 = 2.0;
+/// How much cooler than as shot (mired) whites are looked for. Under the light as shot real white is cream and bluish
+/// things look white. A hall of gold fools the camera further: where nothing is white yet, cooler still.
+const WHITE_AT: [f64; 4] = [30.0, 60.0, 90.0, 0.0];
 /// A white balance this close (mired, tint) to where it belongs stays.
 const WB_TOLERANCE: (f64, f64) = (3.0, 1.5);
-/// The furthest from the as-shot white balance a photo is taken (mired, tint): a frame of gold and saffron with few
-/// real neutrals stays warm.
-const WB_REACH: (f64, f64) = (60.0, 20.0);
+/// The furthest from the as-shot white balance a photo is taken (mired, tint).
+const WB_REACH: (f64, f64) = (120.0, 20.0);
 /// How sure the detector must be of a face that holds the robes' colour back: less sure ones are often folds of a robe.
 const FACE_SURE: f32 = 0.7;
 /// How much more colourful (brightest minus darkest channel) robes may make a face, over all and where it is most
@@ -114,8 +121,8 @@ const FACE_COLOUR: f64 = 0.05;
 /// A robe or an orange has folds or a shaded side this colourful in the plain look, skin hardly any. They must cover this
 /// part of the frame, and this part of what the robe sample changes: else it would only colour hands and arms.
 const ROBE_COLOUR: f64 = 0.65;
-const ROBE_MIN: f64 = 0.05;
-const ROBE_SHARE: f64 = 0.13;
+const ROBE_MIN: f64 = 0.03;
+const ROBE_SHARE: f64 = 0.1;
 /// The exposure stays within this many stops of none.
 const EV_REACH: f64 = 3.0;
 
@@ -172,7 +179,12 @@ fn robes_gain(plain: &Rgba8, robed: &Rgba8) -> bool {
 
 /// (a blown pixel is white whatever the light was)
 fn is_neutral(c: [f64; 3]) -> bool {
-    luminance(c) > NEUTRAL_LIGHT && brightest(c) <= BLOWN && colourful(c) < NEUTRAL_SPREAD
+    is_nearly_neutral(c, NEUTRAL_SPREAD)
+}
+
+/// Whether it is a bright pixel whose channels differ by less than `spread`.
+fn is_nearly_neutral(c: [f64; 3], spread: f64) -> bool {
+    luminance(c) > NEUTRAL_LIGHT && brightest(c) <= BLOWN && colourful(c) < spread
 }
 
 impl Measure {
@@ -419,6 +431,9 @@ impl Input {
             }
             if robes && before.iter().zip(colours(&robed)).all(|(a, b)| b[0] - a[0] <= FACE_COLOUR && b[1] - a[1] <= FACE_COLOUR) {
                 *s = with;
+                if let (true, Some(p)) = (faces.is_empty(), s.point_colors.last_mut()) {
+                    *p = profiles::wide_robe_sample(*p);
+                }
                 break;
             }
         }
@@ -469,22 +484,43 @@ impl Input {
     }
 
     /// Moves temperature and tint until the bright neutral pixels have their colour. Which pixels those are is judged
-    /// once, under the light the camera saw: judged under the changing balance, cream walls and skin turn neutral as
-    /// the picture cools and pull it further still.
+    /// once, under a light set by the one the camera saw: judged under the changing balance, cream walls and skin turn
+    /// neutral as the picture cools and pull it further still.
     fn balance_white(&mut self, photo: &mut DevelopSettings, wb: &Wb, img: &mut Rgba8) -> std::result::Result<(), String> {
         // (and solved from there each time, so the answer doesn't depend on the balance the photo has)
         let mut s = photo.clone();
         let shot_mired = 1e6 / wb.info.as_shot_temp.max(1.0);
-        wb.set(&mut s, shot_mired, wb.info.as_shot_tint);
-        let mut shot = self.render(&s)?;
-        let chosen: Vec<bool> = shot.data.iter().map(|p| is_neutral(rgb(p))).collect();
-        let on = |i: &Rgba8| Measure::with_neutrals(i, |k, _| chosen.get(k).copied().unwrap_or(false));
-        let white = on(&shot).neutral;
-        if white < NEUTRAL_MIN {
-            return Ok(());
+        let shot_tint = wb.info.as_shot_tint;
+        // a photo as shot keeps that when nothing in it looks white; any other number may be a preset's, made for another
+        // photo's light
+        if photo.wb.mode == WbMode::AsShot {
+            wb.set(&mut s, shot_mired, shot_tint);
+            if Measure::of(&self.render(&s)?).neutral < NEUTRAL_MIN {
+                return Ok(());
+            }
         }
-        let more = WB_REACH.1 * ((white - TINT_WHITE.0) / (TINT_WHITE.1 - TINT_WHITE.0)).clamp(0.0, 1.0);
-        let light = (wb.light.0 - more, wb.light.1 + more);
+        let (mut shot, mut chosen, mut white, mut gold) = (Rgba8::new(0, 0), Vec::new(), 0.0, false);
+        for cooler in WHITE_AT {
+            wb.set(&mut s, shot_mired + cooler, shot_tint.clamp(wb.light.0, wb.light.1));
+            shot = self.render(&s)?;
+            chosen = shot.data.iter().map(|p| is_neutral(rgb(p))).collect::<Vec<bool>>();
+            white = Measure::of(&shot).neutral;
+            gold = cooler > WHITE_AT[0];
+            if white >= NEUTRAL_MIN {
+                break;
+            }
+        }
+        if white < NEUTRAL_MIN {
+            return self.set_white(photo, wb, (shot_mired + COOLER, shot_tint.clamp(LIGHT_TINT.0, LIGHT_TINT.1)), img);
+        }
+        let on = |i: &Rgba8| Measure::with_neutrals(i, |k, _| chosen.get(k).copied().unwrap_or(false));
+        // (cooled, a clean white is a little blue: it counts here all the same)
+        let clean = shot.data.iter().filter(|p| is_nearly_neutral(rgb(p), WHITE_SPREAD)).count() as f64 / shot.data.len().max(1) as f64;
+        let more = WB_REACH.1 * ((clean - TINT_WHITE.0) / (TINT_WHITE.1 - TINT_WHITE.0)).clamp(0.0, 1.0);
+        // (a tint read in a hall of gold is the gold's, not a lamp's)
+        let (green, pink) = if gold { LIGHT_TINT } else { wb.light };
+        let most = if shot_tint > LIGHT_TINT.1 { (shot_tint / 2.0).max(pink) } else { f64::INFINITY };
+        let light = (green - more, (pink + more).min(most));
         for _ in 0..WHITE_ROUNDS {
             let now = on(&shot);
             let (mired, tint) = wb.get(&s);
@@ -517,11 +553,16 @@ impl Input {
             }
             shot = self.render(&s)?;
         }
-        let (now, solved) = (wb.get(photo), wb.get(&s));
-        let cools = ((solved.0 - shot_mired) / (COOLER / 2.0) + 1.0).clamp(0.0, 1.0);
-        let mired = solved.0 + cools * (shot_mired + COOLER - solved.0) / 2.0;
-        if (mired - now.0).abs() > WB_TOLERANCE.0 || (solved.1 - now.1).abs() > WB_TOLERANCE.1 {
-            wb.set(photo, mired, solved.1);
+        let (solved, tint) = wb.get(&s);
+        let mired = if gold { solved } else { (solved - WARMTH).min((solved + shot_mired + COOLER) / 2.0) };
+        self.set_white(photo, wb, (mired, tint), img)
+    }
+
+    /// Gives `photo` the white balance `to` (mired, tint) unless it is there already. `img` is it rendered, before and after.
+    fn set_white(&mut self, photo: &mut DevelopSettings, wb: &Wb, to: (f64, f64), img: &mut Rgba8) -> std::result::Result<(), String> {
+        let now = wb.get(photo);
+        if (to.0 - now.0).abs() > WB_TOLERANCE.0 || (to.1 - now.1).abs() > WB_TOLERANCE.1 {
+            wb.set(photo, to.0, to.1);
             *img = self.render(photo)?;
         }
         Ok(())

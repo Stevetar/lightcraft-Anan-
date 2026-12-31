@@ -79,6 +79,27 @@ fn a_frame_without_neutrals_keeps_its_white_balance() {
     assert_eq!(s.develop_of(id).unwrap().wb, before, "gold stays gold");
 }
 
+/// A preset brings the white balance of the photo it was made on: with nothing white to judge it by, a photo gets one
+/// from its own light, whatever the preset said.
+#[test]
+fn a_presets_white_balance_gives_way_to_the_photos_own_light() {
+    let [warm, cool] = [2850.0, 6500.0].map(|temp| {
+        let (mut s, id) = photo(0.5, [1.0, 0.55, 0.1], 0.0);
+        s.execute("develop.set", &json!({"control": "wb.temp", "value": temp})).unwrap();
+        balance(&mut s);
+        s.develop_of(id).unwrap().wb
+    });
+    assert_eq!(warm, cool);
+    assert!(warm.temp < 5200.0, "cooler than as shot, which leaves blue things lavender: {warm:?}");
+}
+
+/// White cloth in warm light looks cream as shot, and a pale blue shirt beside it white. The cloth is what is white.
+#[test]
+fn a_blue_shirt_is_not_taken_for_white_cloth() {
+    let (d, ..) = balanced(|x, _| if x < 40 { [0.56, 0.5, 0.41] } else if x < 70 { [0.46, 0.5, 0.55] } else { [0.06; 3] }, &json!({}), None);
+    assert!(1e6 / d.wb.temp > 1e6 / 5200.0 + 20.0, "{:?}", d.wb);
+}
+
 #[test]
 fn a_night_sky_is_lifted_off_black() {
     let (mut s, id) = photo(0.4, [1.0; 3], 0.4);
@@ -146,7 +167,7 @@ fn a_cream_wall_does_not_drag_the_white_balance_along() {
         *temp = s.develop_of(id).unwrap().wb.temp;
     }
     let apart = (1e6 / temps[0] - 1e6 / temps[1]).abs();
-    assert!(apart < WB_REACH.0 / 3.0, "{temps:?}");
+    assert!(apart < 20.0, "{temps:?}");
 }
 
 #[test]
@@ -320,6 +341,9 @@ fn robes_get_their_colour_where_faces_allow_it() {
     assert_eq!(run(&robed, Some(vec![face])).point_colors, robed.point_colors);
     assert!(run(&robed, Some(vec![face, robe])).point_colors.is_empty(), "a face as orange as a robe");
     assert!(run(&look, None).point_colors.is_empty(), "nobody looked for faces");
+    let alone = run(&look, Some(Vec::new()));
+    assert!(alone.point_colors[0].sat_shift > robed.point_colors[0].sat_shift, "more of it with no skin to spare");
+    assert_eq!(run(&alone, Some(Vec::new())).point_colors, alone.point_colors);
 }
 
 /// Hands in warm light have the colour of a bright robe, but nothing as deep as its folds goes with them.
