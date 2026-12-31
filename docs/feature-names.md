@@ -14,6 +14,6 @@ All 17 shipped non-English catalogs contain the new labels. The normal CI, persp
 
 The standard-library-only `display_names` integration tests scan production Rust string literals for the retired display names and preserve explicit compatibility exceptions. They also test identifier, comment and raw-string handling. These focused checks do not replace application or visual testing.
 
-## Warm & Rich (profile)
+## Warm & Rich, Warm & Rich Sunlight (profiles)
 
-Checked 2026-12-26 with one web search for the name with photo profile, preset and filter products. It found no product or feature of that name; unrelated preset makers use "warm" and "rich" as plain descriptions of a look. The owner trademark lists, USPTO, EUIPO and WIPO searches have not been run yet. Decision: keep the name, which describes what the profile does, until those searches are done; do them before an upstream release.
+Checked 2026-12-26 with one web search for "Warm & Rich" with photo profile, preset and filter products. It found no product or feature of that name; unrelated preset makers use "warm" and "rich" as plain descriptions of a look. The owner trademark lists, USPTO, EUIPO and WIPO searches have not been run yet. Decision: keep the name, which describes what the profile does, until those searches are done; do them before an upstream release.

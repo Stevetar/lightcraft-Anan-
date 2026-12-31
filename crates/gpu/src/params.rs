@@ -85,6 +85,7 @@ const FIELDS: &[(&str, usize)] = &[
     ("REFINE_SAT", 1),
     ("WARM_ROLL", 1),
     ("WARM_EVEN", 1),
+    ("SUN_TONE", 1),
     ("CALIB", 1),
     ("CALIB_M", 9),
     ("SHADOW_TINT", 1),
@@ -263,6 +264,7 @@ pub fn finish_block(fp: &FinishParams, masks: &[[f32; MASK_TERMS]], present: &Pr
     p.f("REFINE_SAT", fp.refine_sat);
     p.f("WARM_ROLL", fp.warm_roll);
     p.f("WARM_EVEN", fp.warm_even);
+    p.f("SUN_TONE", fp.sun_tone);
     p.f("GAIN", fp.gain);
     p.f("EV", fp.ev);
     p.f("AIR", fp.air);

@@ -357,22 +357,19 @@ fn hands_are_no_robe() {
 }
 
 /// A camera leaves lamps much of their warmth and sun next to none: the same cream cloth ends warmer when the exposure says
-/// it was lit by the sun. The sun also fades robes, and there the look for ceremonies gets back the orange a preset took.
+/// it was lit by the sun. The sun also fades robes: there the look for ceremonies gives way to its sunlight one.
 #[test]
-fn a_photo_in_the_sun_keeps_its_warmth_and_its_orange() {
+fn a_photo_in_the_sun_keeps_its_warmth_and_gets_the_sunlight_look() {
     let (mut s, id) = photo(0.5, [1.06, 1.0, 0.9], 0.0);
-    let mut calm = warm_rich();
-    calm.mixer.orange.sat = -20.0;
+    let calm = warm_rich();
     let mut run = |look: &DevelopSettings, light| Input { light, ..Input::with(&mut s, id, Arc::new(look.clone())).unwrap() }.run().unwrap();
     let (sun, lamps) = (run(&calm, Some(13.0)), run(&calm, Some(4.0)));
     assert!(sun.wb.temp > lamps.wb.temp, "{:?} {:?}", sun.wb, lamps.wb);
-    assert!(sun.mixer.orange.sat > lamps.mixer.orange.sat && lamps.mixer.orange.sat == calm.mixer.orange.sat);
-    let skin = |s: &DevelopSettings| s.point_colors.iter().filter(|p| profiles::is_skin_sample(p)).count();
-    assert_eq!((skin(&sun), skin(&lamps)), (1, 0), "skin gets its own colour in the sun");
-    let again = run(&sun, Some(13.0));
-    assert_eq!((again.mixer, again.point_colors), (sun.mixer, sun.point_colors), "a second balance adds nothing");
+    assert!(profiles::is_sunlight(&sun) && lamps.profile == calm.profile);
+    assert_eq!(run(&sun, Some(13.0)), sun, "a second balance changes nothing");
     let plain = DevelopSettings::default();
-    assert_eq!(run(&plain, Some(13.0)).mixer, plain.mixer, "other looks keep their colours");
+    let kept = run(&plain, Some(13.0));
+    assert_eq!((kept.mixer, kept.profile), (plain.mixer, plain.profile), "other looks stay");
 }
 
 /// The black behind people in the sun is a hall, not a night sky: it stays black. Balancing twice changes nothing.

@@ -10,8 +10,8 @@
 //!
 //! In the Warm & Rich look the photo also gets a Point Color sample that gives robes and oranges their full colour. The
 //! look alone keeps them pale, as their colour is also that of skin in warm light. The sample is only as strong as the
-//! faces found in the photo allow, and without the face detector there is none. In the sun,
-//! which fades them, their Orange Saturation is raised too.
+//! faces found in the photo allow, and without the face detector there is none. In full sun
+//! the photo gets the look's sunlight version instead, which needs no samples; between the two, more Orange Saturation.
 
 use std::sync::Arc;
 
@@ -116,16 +116,21 @@ const WHITES_SAY: f64 = 0.25;
 /// ceremonies has at least this Orange Saturation, and this much less by the light of lamps.
 const SUN_ORANGE: f64 = 14.0;
 const LAMP_ORANGE: f64 = 80.0;
-/// In full sun the look also turns yellow cloth green. The most orange Luminance and yellow Hue may be there.
+/// With more sun the look also turns yellow cloth green. The most orange Luminance and yellow Hue may be there.
 const SUN_ORANGE_LUM: f64 = 0.0;
 const LAMP_ORANGE_LUM: f64 = 10.0;
 const SUN_YELLOW: f64 = -15.0;
-/// The look calms skin for the light of lamps, which leaves it pale and pink in full sun. There it has these shifts instead
-/// (hue, saturation, luminance, and a variance that evens it out), in front of a dark hall the second ones: more is lost
-/// of its colour.
-const SUN_SKIN: [[f64; 4]; 2] = [[-5.0, -5.0, -20.0, -35.0], [-5.0, 22.0, -20.0, -35.0]];
-/// The most orange Hue in front of a dark hall: the look turns oranges yellow, there too far.
-const DARK_HALL_ORANGE_HUE: f64 = -30.0;
+/// In full sun the look gives way to its sunlight one. The most Highlights, Shadows, Whites, Blacks and Vibrance may be
+/// there: what the sun is on keeps its colour, and shade its depth.
+const SUN_LIGHT: [f64; 4] = [-100.0, 45.0, -45.0, -28.0];
+const SUN_VIBRANCE: f64 = 28.0;
+/// How much darker than others a frame in that look ends, but for one with a dark hall: its shade has depth.
+const SUN_DEEPER: f64 = 0.03;
+/// In front of a dark hall the exposure takes more of the colour: Shadows there, the least orange Saturation, the most
+/// orange Luminance, and the most red, orange and yellow Hue.
+const DARK_HALL_SHADOWS: f64 = 65.0;
+const DARK_HALL_ORANGE: (f64, f64) = (35.0, -25.0);
+const DARK_HALL_HUES: [f64; 3] = [-15.0, -40.0, -30.0];
 /// How much greener than its whites say a photo in the sun ends: their trace of pink shows on shirts there.
 const SUN_TINT: f64 = -4.0;
 /// Black behind people in the sun is a dark hall, not a night sky: it stays black, the frame ends this much darker than a
@@ -453,19 +458,28 @@ impl Input {
             (l.highlights, l.shadows) = (l.highlights.min(DARK_HALL_LIGHT.0), l.shadows.max(DARK_HALL_LIGHT.1));
             img = self.render(&s)?;
         }
-        if let (Some(sun), false) = (self.light.map(sun_in).filter(|sun| *sun > 0.0), profiles::robe_samples(&s).is_empty()) {
+        let sun = self.light.map_or(0.0, sun_in);
+        if sun >= 1.0 && profiles::use_sunlight(&mut s) {
+            let l = &mut s.light;
+            for (v, most) in [&mut l.highlights, &mut l.shadows, &mut l.whites, &mut l.blacks].into_iter().zip(SUN_LIGHT) {
+                *v = v.min(most);
+            }
+            s.color.vibrance = s.color.vibrance.min(SUN_VIBRANCE);
+            if self.dark_hall(&base) {
+                s.light.shadows = DARK_HALL_SHADOWS;
+                let m = &mut s.mixer;
+                m.orange.sat = m.orange.sat.max(DARK_HALL_ORANGE.0);
+                m.orange.lum = m.orange.lum.min(DARK_HALL_ORANGE.1);
+                for (v, most) in [&mut m.red.hue, &mut m.orange.hue, &mut m.yellow.hue].into_iter().zip(DARK_HALL_HUES) {
+                    *v = v.min(most);
+                }
+            }
+            img = self.render(&s)?;
+        } else if sun > 0.0 && !profiles::robe_samples(&s).is_empty() {
             let m = &mut s.mixer;
             m.orange.sat = m.orange.sat.max((SUN_ORANGE - LAMP_ORANGE * (1.0 - sun)).round());
             m.orange.lum = m.orange.lum.min((LAMP_ORANGE_LUM + (SUN_ORANGE_LUM - LAMP_ORANGE_LUM) * sun).round());
             m.yellow.hue = m.yellow.hue.min((SUN_YELLOW * sun).round());
-            if sun >= 1.0 {
-                let hall = self.dark_hall(&base);
-                if hall {
-                    m.orange.hue = m.orange.hue.min(DARK_HALL_ORANGE_HUE);
-                }
-                let skin = profiles::skin_sample(&s, SUN_SKIN[usize::from(hall)]);
-                s.point_colors.extend(skin);
-            }
             img = self.render(&s)?;
         }
         let wb = (s.treatment == Treatment::Color).then(|| Wb::new(info));
@@ -480,10 +494,8 @@ impl Input {
                 break;
             }
         }
-        // (in full sun oranges have their colour already, and a robe sample stains necks)
-        if self.light.is_none_or(|light| sun_in(light) < 1.0) || self.faces.as_ref().is_some_and(Vec::is_empty) {
-            self.colour_robes(&mut s)?;
-        }
+        // (the sunlight look has none: its oranges have their colour)
+        self.colour_robes(&mut s)?;
         Ok(s)
     }
 
@@ -528,7 +540,12 @@ impl Input {
     /// a face should be (a white wall behind doesn't hold it down), then lifts a night sky. `img` is `s` rendered, before and after.
     fn balance_tone(&mut self, s: &mut DevelopSettings, img: &mut Rgba8, base: &Measure) -> std::result::Result<(), String> {
         let hall = self.dark_hall(base);
-        let target = base.target_mean(self.face.map_or(0.0, |f| f64::from(f[2] - f[0]))) - if hall { DARK_HALL } else { 0.0 };
+        let deeper = match hall {
+            true => DARK_HALL,
+            false if profiles::is_sunlight(s) => SUN_DEEPER,
+            false => 0.0,
+        };
+        let target = base.target_mean(self.face.map_or(0.0, |f| f64::from(f[2] - f[0]))) - deeper;
         let night = base.black > NIGHT && !hall;
         let most_blown = if self.face.is_some() { BLOWN_BEHIND } else { BLOWN_MAX };
         // the highest exposure known not to blow too much (or the photo's own), and the lowest known to: a cooler white

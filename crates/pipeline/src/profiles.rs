@@ -5,11 +5,15 @@ use std::borrow::Cow;
 use lightcraft_develop::{DevelopSettings, Hsl, MAX_POINT_COLORS, PointColor, Wheel};
 
 const WARM_RICH: &str = "lc.warm-rich";
+const WARM_SUN: &str = "lc.warm-sun";
 
 /// The settings the pipeline actually renders: user settings plus the profile's look.
 pub fn effective(s: &DevelopSettings) -> Cow<'_, DevelopSettings> {
     if s.profile.id == WARM_RICH {
         return warm_rich(s);
+    }
+    if is_sunlight(s) {
+        return warm_sun(s);
     }
     let craft = crate::bridge::to_craft_settings(s);
     match craft_develop::profiles::effective(&craft) {
@@ -22,9 +26,45 @@ pub fn effective(s: &DevelopSettings) -> Cow<'_, DevelopSettings> {
     }
 }
 
-/// How far bright oranges roll off towards yellow ([`crate::finish::warm_roll_off`]): Warm & Rich's, by its amount.
+/// How far bright oranges roll off towards yellow ([`crate::finish::warm_roll_off`]): Warm & Rich's and its sunlight look's, by their amount.
 pub(crate) fn warm_roll(s: &DevelopSettings) -> f32 {
-    if s.profile.id == WARM_RICH { (s.profile.amount / 100.0).clamp(0.0, 1.0) as f32 } else { 0.0 }
+    if s.profile.id == WARM_RICH || is_sunlight(s) { (s.profile.amount / 100.0).clamp(0.0, 1.0) as f32 } else { 0.0 }
+}
+
+/// How far the brightest channel leads the tone ([`crate::finish`]): the sunlight look's, by its amount.
+pub(crate) fn sun_tone(s: &DevelopSettings) -> f32 {
+    if is_sunlight(s) { warm_roll(s) } else { 0.0 }
+}
+
+/// Gives a photo in Warm & Rich its look for full sun. Whether it has that now.
+pub fn use_sunlight(s: &mut DevelopSettings) -> bool {
+    if s.profile.id == WARM_RICH {
+        s.profile.id = WARM_SUN.into();
+    }
+    is_sunlight(s)
+}
+
+/// Whether the photo has the look for full sun.
+pub fn is_sunlight(s: &DevelopSettings) -> bool {
+    s.profile.id == WARM_SUN
+}
+
+/// Warm & Rich Sunlight: Warm & Rich calms skin and oranges for the light of lamps, which leaves them pale, pink or in
+/// patches in full sun. Here the tone curve keeps their colour, so next to nothing is left to do: robes a little less
+/// red, skies a little lighter.
+fn warm_sun(s: &DevelopSettings) -> Cow<'_, DevelopSettings> {
+    let k = (s.profile.amount / 100.0).clamp(0.0, 2.0);
+    if k == 0.0 {
+        return Cow::Borrowed(s);
+    }
+    let mut e = s.clone();
+    let add = |v: &mut f64, d: f64| *v = (*v + d * k).clamp(-100.0, 100.0);
+    add(&mut e.mixer.red.hue, 15.0);
+    add(&mut e.mixer.orange.hue, 20.0);
+    add(&mut e.mixer.orange.lum, 5.0);
+    add(&mut e.mixer.aqua.lum, 20.0);
+    add(&mut e.mixer.blue.lum, 20.0);
+    Cow::Owned(e)
 }
 
 /// Point Color samples that give robes and oranges their full colour in Warm & Rich, the strongest first; none in other
@@ -224,6 +264,19 @@ mod tests {
             let bright = orange(v);
             assert!(bright.0 > mid.0 - 3.0, "{v}: towards yellow as it brightens, never pink: {mid:?} → {bright:?}");
             assert!(bright.1 > mid.1 * 0.7, "{v}: not pale: {mid:?} → {bright:?}");
+        }
+    }
+
+    /// The sun on part of a robe lights it up without turning it pale or pink, and white cloth stays white.
+    #[test]
+    fn sunlight_keeps_a_robe_deep_and_white_cloth_white() {
+        let robe = |v: f32, id: &str| patch([v, 0.33 * v, 0.06 * v], id);
+        let shade = robe(0.3, WARM_SUN);
+        for v in [0.8, 1.2, 2.0] {
+            let lit = robe(v, WARM_SUN);
+            assert!(lit.0 > shade.0 - 3.0, "{v}: never towards pink: {shade:?} → {lit:?}");
+            assert!(lit.1 > robe(v, "lc.color").1, "{v}: more colour than the plain look leaves it: {lit:?}");
+            assert!(patch([v; 3], WARM_SUN).1 < 4.0, "{v}: white stays white");
         }
     }
 

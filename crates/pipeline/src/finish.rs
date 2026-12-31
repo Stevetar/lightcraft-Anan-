@@ -232,6 +232,9 @@ pub struct FinishParams {
     pub warm_roll: f32,
     /// 1 from process V15: those oranges keep an even orange, 0 before.
     pub warm_even: f32,
+    /// How far the brightest channel sets a pixel's tone instead of its luminance (0..1, [`tone_by_channel`]); 0 unless the
+    /// profile asks for it.
+    pub sun_tone: f32,
 }
 
 pub struct FinishParamsInput<'a> {
@@ -272,7 +275,9 @@ impl FinishParams {
         FinishParams {
             peak,
             warm_roll: crate::profiles::warm_roll(s),
-            warm_even: if s.process.process() >= Process::V15 { 1.0 } else { 0.0 },
+            // (no photo had the sunlight look before V15)
+            warm_even: if s.process.process() >= Process::V15 || crate::profiles::sun_tone(s) > 0.0 { 1.0 } else { 0.0 },
+            sun_tone: crate::profiles::sun_tone(s),
             calib: if calibration { crate::colorops::calibration_matrix(&s.calibration) } else { None },
             shadow_tint: if calibration { (s.calibration.shadows_tint / 100.0) as f32 } else { 0.0 },
             tone: base_tone(s, info, peak),
@@ -528,9 +533,15 @@ pub(crate) fn finish_with<T: Copy + Default + Send>(
 
             // --- tone map on luminance, highlight desaturation
             let yl = luminance_2020(c);
-            let o = fp.tone.apply(yl);
+            let mut o = fp.tone.apply(yl);
             let mut d = if yl > 1e-9 { c.map(|v| v * o / yl) } else { [0.0; 3] };
             let mut k = fp.tone.chroma_scale(o);
+            if fp.sun_tone > 0.0 {
+                let to = tone_by_channel(&fp.tone, c);
+                d = std::array::from_fn(|i| d[i] + (to[i] - d[i]) * fp.sun_tone);
+                o = luminance_2020(d);
+                k += (1.0 - k) * fp.sun_tone;
+            }
             if k < 1.0 && fp.warm_roll * fp.warm_even > 0.0 {
                 k += (1.0 - k) * fp.warm_roll.min(1.0) * orange(d, 1.0);
             }
@@ -731,6 +742,18 @@ pub fn warm_roll_off(c: [f32; 3], grey: [f32; 3], luma: [f32; 3], peak: f32, amo
     q[1] = (q[1] + light * (o - y(q)).max(0.0) / luma[1]).min(peak);
     let white = light * ((o - y(q)) / (peak - y(q)).max(1e-6)).clamp(0.0, 1.0);
     std::array::from_fn(|i| grey[i] + (q[i] + (peak - q[i]) * white - grey[i]) * k)
+}
+
+/// How much of [`tone_by_channel`] gives each channel its own place on the curve.
+const CHANNEL_MIX: f32 = 0.7;
+
+/// The tone curve led by the brightest channel. Led by luminance, a saturated orange in the sun comes out so light that its
+/// red passes the peak, and it turns pale or pink. This way it stays as deep as it is, and the channels' own places on the
+/// curve let it turn a little yellow as it brightens, as in life. Greys come out the same either way.
+fn tone_by_channel(tone: &ToneMap, c: [f32; 3]) -> [f32; 3] {
+    let most = c[0].max(c[1]).max(c[2]).max(1e-9);
+    let gain = tone.apply(most) / most;
+    c.map(|v| v * gain + (tone.apply(v.max(0.0)) - v * gain) * CHANNEL_MIX)
 }
 
 #[inline]

@@ -7,8 +7,12 @@
   bright oranges and robes keep an even orange. Photos you have already edited stay as they are; Update to Current Process gives them this.
 - Balance Photo: a dark hall behind people in the sun stays black instead of turning into purple haze, and white shirts in the sun lose
   their trace of pink.
-- Balance Photo: in **Warm & Rich**, skin in full sun keeps its tan instead of turning pale and pink. A Point Color sample of that skin
-  replaces the look's own; change or remove it like any other.
+
+### New profile: Warm & Rich Sunlight
+- **Warm & Rich Sunlight** (Profile menu ▸ Basic) is Warm & Rich for full sun: robes stay a deep orange, tanned skin keeps its tan without
+  orange patches, and shade keeps its depth. For scripts: `develop.profile {"id": "lc.warm-sun"}`.
+- Balance Photo gives it to photos in **Warm & Rich** whose exposure says they were taken in full sun, and sets the light and colour that go
+  with it. All of it shows in the usual sliders, so you can fine-tune from there. Photos by lamplight and other looks are balanced as before.
 
 ### Balance Photo: sunlight keeps its warmth
 - Balance Photo now reads from the exposure how bright the light was. Photos taken in the sun stay close to the camera's own white balance

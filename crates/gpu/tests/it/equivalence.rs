@@ -1287,6 +1287,12 @@ fn warm_rich_matches() {
             check(&format!("warm & rich, {process:?}, raw {raw}"), &src, &info, &s, &RenderRequest::fit(640, 640));
         }
     }
+    s.profile.id = "lc.warm-sun".into();
+    for (amount, camera_tone) in [(100.0, None), (100.0, curve), (60.0, curve)] {
+        s.profile.amount = amount;
+        let info = SourceInfo { raw: true, camera_tone, ..Default::default() };
+        check(&format!("warm & rich sunlight, {amount}"), &src, &info, &s, &RenderRequest::fit(640, 640));
+    }
 }
 
 /// LUT profiles render on the GPU (the table is applied after grain, blended by the amount).

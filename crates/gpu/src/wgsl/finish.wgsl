@@ -19,6 +19,14 @@ fn tone_apply(y: f32) -> f32 {
     return v;
 }
 
+// `finish::tone_by_channel`.
+fn tone_by_channel(c: vec3<f32>) -> vec3<f32> {
+    let most = max(max(c.x, max(c.y, c.z)), 1e-9);
+    let led = c * (tone_apply(most) / most);
+    let own = vec3<f32>(tone_apply(c.x), tone_apply(c.y), tone_apply(c.z));
+    return led + (own - led) * 0.7;
+}
+
 // The camera chroma curve follows the tone LUT in `aux` (`ToneMap::chroma_scale`).
 fn chroma_scale(o: f32) -> f32 {
     let f = clamp(o, 0.0, 1.0) * f32(CHROMA_N - 1u);
@@ -689,12 +697,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // --- tone map on luminance, highlight desaturation
     let yl = lum2020(c);
-    let o = tone_apply(yl);
+    var o = tone_apply(yl);
     var d = vec3<f32>(0.0);
     if (yl > 1e-9) {
         d = c * o / yl;
     }
     var k = chroma_scale(o);
+    let sun = pf(F_SUN_TONE);
+    if (sun > 0.0) {
+        d = d + (tone_by_channel(c) - d) * sun;
+        o = lum2020(d);
+        k = k + (1.0 - k) * sun;
+    }
     if (k < 1.0 && pf(F_WARM_ROLL) * pf(F_WARM_EVEN) > 0.0) {
         k = k + (1.0 - k) * min(pf(F_WARM_ROLL), 1.0) * orange(d, 1.0);
     }

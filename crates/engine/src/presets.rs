@@ -523,6 +523,7 @@ pub const PROFILES: &[ProfileInfo] = &[
     ProfileInfo { id: "lc.landscape", name: "Landscape", group: "Basic" },
     ProfileInfo { id: "lc.portrait", name: "Portrait", group: "Basic" },
     ProfileInfo { id: "lc.warm-rich", name: "Warm & Rich", group: "Basic" },
+    ProfileInfo { id: "lc.warm-sun", name: "Warm & Rich Sunlight", group: "Basic" },
     ProfileInfo { id: "lc.mono", name: "Monochrome", group: "Basic" },
     ProfileInfo { id: "lc.film.warm-print", name: "Warm Print", group: "Film" },
     ProfileInfo { id: "lc.film.cool-fade", name: "Cool Fade", group: "Film" },
