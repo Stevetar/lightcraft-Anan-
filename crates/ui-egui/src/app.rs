@@ -131,6 +131,7 @@ impl LightcraftApp {
             last_export_result: None,
             slideshow_export_reported: true,
             hover_preview: None,
+            preset_balances: Vec::new(),
             window_is_fullscreen: false,
             gpu_applied: None,
             gpu_notice: false,
@@ -564,6 +565,7 @@ impl LightcraftApp {
     /// them. Run at the start of every logic pass, before any command of that pass (also before
     /// the fonts are ready and the window is drawn).
     fn sync_prep_settings(&mut self) {
+        self.session.prep.light = self.ui.settings.essentials_on();
         if !self.prep_synced {
             self.session.prep.app = self.ui.settings.background_prep.sanitized();
             self.prep_synced = true;

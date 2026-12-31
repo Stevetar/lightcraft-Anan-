@@ -341,9 +341,9 @@ fn keyboard_owned(app: &LightcraftApp, ctx: &egui::Context) -> bool {
         return ctx.input(|input| input.key_pressed(Key::Escape))
             && app.widgets.iter().any(|(widget, _)| widget.starts_with("sliderField:") && crate::text_field::was_editing(ctx, widget));
     }
-    // a selected slider keeps its arrow keys; everything else is a shortcut
+    // a selected slider keeps Up / Down, which nudge it; Left / Right step through the photos
     if crate::widgets::slider_has_focus(ctx) {
-        return ctx.input(|input| [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown].iter().any(|key| input.key_pressed(*key)));
+        return ctx.input(|input| input.key_pressed(Key::ArrowUp) || input.key_pressed(Key::ArrowDown));
     }
     // a handle on the photo keeps the arrows (it moves) and Return / Space (it acts)
     if crate::canvas_keys::has_focus(ctx) {
@@ -389,6 +389,10 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
     // don't steal keys from text fields or from the keymap editor recording a shortcut
     if keyboard_owned(app, ctx) || app.recording_shortcut.is_some() || app.ui.name_edit.is_some() {
         return;
+    }
+    // egui would also move the focus off a selected slider, to the widget beside it
+    if crate::widgets::slider_has_focus(ctx) && ctx.input(|i| i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::ArrowRight)) {
+        ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
     }
     let (mut fire, aliased, h_press) = pressed_commands(app, ctx);
     // Shift+Tab is also egui's "focus the previous widget", decided when the pass began and without

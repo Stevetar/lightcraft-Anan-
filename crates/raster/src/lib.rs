@@ -202,22 +202,44 @@ impl<T: Copy + Default> Image<T> {
         }
         out
     }
-    /// Apply an EXIF orientation (stored → displayed).
     /// [`Self::oriented`] without a copy when `o` is the identity.
-    pub fn into_oriented(self, o: lightcraft_geom::Orientation) -> Self {
+    pub fn into_oriented(self, o: lightcraft_geom::Orientation) -> Self
+    where
+        T: Send + Sync,
+    {
         if o == lightcraft_geom::Orientation::Normal { self } else { self.oriented(o) }
     }
 
-    pub fn oriented(&self, o: lightcraft_geom::Orientation) -> Self {
+    /// Apply an EXIF orientation (stored → displayed).
+    /// One pass over the picture, in parallel: a portrait raw is turned here every time it is decoded.
+    pub fn oriented(&self, o: lightcraft_geom::Orientation) -> Self
+    where
+        T: Send + Sync,
+    {
         let (flip, turns) = o.to_parts();
-        let mut img = if flip { self.flip_h() } else { self.clone() };
-        match turns {
-            1 => img = img.rotate_cw(),
-            2 => img = img.rotate_180(),
-            3 => img = img.rotate_180().rotate_cw(),
-            _ => {}
+        let (w, h) = (self.width, self.height);
+        if (!flip && turns == 0) || w == 0 || h == 0 {
+            return self.clone();
         }
-        img
+        let (ow, oh) = if turns % 2 == 1 { (h, w) } else { (w, h) };
+        let mut out = Self::new(ow, oh);
+        // several rows at a time: a turned row reads down a source column, and its neighbours use the same cache lines
+        const BAND: usize = 16;
+        par_rows(&mut out.data, ow * BAND, |band, rows| {
+            for (row, line) in rows.chunks_mut(ow).enumerate() {
+                let y = band * BAND + row;
+                for (x, v) in line.iter_mut().enumerate() {
+                    let (sx, sy) = match turns {
+                        1 => (y, h - 1 - x),
+                        2 => (w - 1 - x, h - 1 - y),
+                        3 => (w - 1 - y, x),
+                        _ => (x, y),
+                    };
+                    *v = self.get(if flip { w - 1 - sx } else { sx }, sy);
+                }
+            }
+        });
+        out
     }
 }
 
@@ -352,13 +374,16 @@ mod tests {
 
     #[test]
     fn orientation_matches_geom_mapping() {
-        let img = Image::<u32>::from_fn(5, 3, |x, y| (y * 10 + x) as u32);
-        for v in 1..=8 {
-            let o = Orientation::from_exif(v);
-            let out = img.oriented(o);
-            for (sx, sy) in [(0usize, 0usize), (4, 0), (2, 1), (0, 2)] {
-                let (dx, dy) = o.map(sx as f64 + 0.5, sy as f64 + 0.5, 5.0, 3.0);
-                assert_eq!(out.get(dx as usize, dy as usize), img.get(sx, sy), "orientation {v}");
+        // the larger one spans several of the bands `oriented` works in
+        for (w, h) in [(5usize, 3usize), (41, 37)] {
+            let img = Image::<u32>::from_fn(w, h, |x, y| (y * 100 + x) as u32);
+            for v in 1..=8 {
+                let o = Orientation::from_exif(v);
+                let out = img.oriented(o);
+                for (sx, sy) in (0..h).flat_map(|y| (0..w).map(move |x| (x, y))) {
+                    let (dx, dy) = o.map(sx as f64 + 0.5, sy as f64 + 0.5, w as f64, h as f64);
+                    assert_eq!(out.get(dx as usize, dy as usize), img.get(sx, sy), "orientation {v}");
+                }
             }
         }
     }

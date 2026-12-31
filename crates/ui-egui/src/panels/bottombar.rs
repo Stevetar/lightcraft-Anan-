@@ -36,6 +36,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     if left_rect.width() >= 270.0 {
                         for &(id, icon, mode, tip) in VIEW_MODES {
+                            if crate::essentials::hides_command(app, &format!("view.{id}")) {
+                                continue;
+                            }
                             if icon_button(ui, id, icon, vec2(32.0, 32.0), app.ui.view == mode, true, tip).clicked() {
                                 let _ = app.run(&format!("view.{id}"), json!({}));
                             }
@@ -57,6 +60,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                         );
                         egui::Popup::menu(&more).show(|ui| {
                             for &(id, _, mode, label) in VIEW_MODES {
+                                if crate::essentials::hides_command(app, &format!("view.{id}")) {
+                                    continue;
+                                }
                                 if ui.selectable_label(app.ui.view == mode, crate::i18n::tr(label)).clicked() {
                                     let _ = app.run(&format!("view.{id}"), json!({}));
                                     ui.close();

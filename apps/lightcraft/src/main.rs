@@ -612,6 +612,8 @@ fn main() -> eframe::Result {
                 if let Some(ui) = prefs {
                     app.ui = ui;
                 }
+                // the desktop app starts with the essentials until the user says otherwise
+                app.ui.settings.essentials.get_or_insert(true);
                 // the recent libraries to choose from (issue #1290), checked on a worker once shown
                 if launch == Launch::Ask {
                     problem = Some(LibraryProblem::choose_later(&app.ui.settings));

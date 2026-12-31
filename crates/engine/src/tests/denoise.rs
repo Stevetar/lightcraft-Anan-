@@ -825,7 +825,7 @@ fn the_denoise_switch_validates_arguments_and_accepts_explicit_targets_without_s
     x.s.selection = Default::default();
     let undo = x.s.undo.len();
     let r = x.s.execute("denoise.toggle", &json!({"id": id.0, "enabled": true})).unwrap();
-    assert_eq!(r["amount"], 50.0);
+    assert_eq!(r["amount"], 75.0);
     assert_eq!(x.s.undo.len(), undo + 1);
     x.s.execute("denoise.toggle", &json!({"id": id.0, "enabled": false})).unwrap();
     assert_eq!(x.s.develop_of(id).unwrap().denoise_amount(), 0.0);
@@ -889,7 +889,7 @@ fn without_a_model_the_built_in_denoiser_makes_the_picture_by_itself() {
     let id = photo(&x.s);
     assert!(x.s.denoise.active.is_none(), "nothing is looked at before it is needed");
     let r = x.s.execute("denoise.toggle", &json!({"id": id.0, "enabled": true})).unwrap();
-    assert_eq!(r["amount"], 50.0);
+    assert_eq!(r["amount"], 75.0);
     assert_eq!(x.s.denoise.active.as_ref().map(|a| a.id.as_str()), Some("builtin"));
     let r = pump_until_ready(&mut x.s, 1);
     assert_eq!(r["queued"], 0, "{r}");

@@ -16,6 +16,8 @@ craft-sqlite = { workspace = true }
 # Paths stored in a Lightroom catalog are followed only to local files or the catalog's share.
 craft-docpath = { workspace = true }
 lightcraft-geom = { workspace = true }
+# how much memory a Windows machine has (`memory::total_ram`)
+lightcraft-sysmem = { workspace = true }
 lightcraft-color = { workspace = true }
 lightcraft-raster = { workspace = true }
 lightcraft-develop = { workspace = true }

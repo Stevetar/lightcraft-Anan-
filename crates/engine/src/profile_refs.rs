@@ -5,7 +5,8 @@
 //! reference is kept in the preset's settings as `profile.look`, and resolved against the
 //! profiles the user has imported (by name, the group breaking ties), so the preset applies the
 //! profile like the other app does. The six basic profiles of the other app map to our own basic
-//! profiles; its other built-in profiles can't be used here and the import says so.
+//! profiles; its other built-in profiles can't be used here and the import says so. A preset names one of our own
+//! profiles with the group `LightCraft`.
 //!
 //! References are resolved again whenever profiles are imported or deleted, so a pack works in
 //! either order. Only the user's own files are read; no profile content ships with LightCraft.
@@ -50,6 +51,9 @@ fn norm(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
+/// The group a preset gives a profile of ours (as [`norm`] leaves it).
+const OUR_GROUP: &str = "lightcraft";
+
 /// The other app's basic profiles and ours that stand in for them.
 const BASIC: &[(&str, &str)] = &[
     ("adobe color", "lc.color"),
@@ -82,6 +86,12 @@ pub fn resolve(look: &Value, luts: &[LutProfile]) -> Resolved {
         if let Some(p) = pick {
             return Resolved::Imported(p.id.clone());
         }
+    }
+    // (the group is required: a pack may have a profile called Golden Hour too)
+    if group.as_deref() == Some(OUR_GROUP)
+        && let Some(p) = crate::presets::PROFILES.iter().find(|p| norm(p.name) == name)
+    {
+        return Resolved::BuiltIn(p.id.to_string());
     }
     if let Some((_, ours)) = BASIC.iter().find(|(theirs, _)| *theirs == name) {
         return Resolved::BuiltIn((*ours).to_string());
@@ -168,6 +178,9 @@ mod tests {
 
     #[test]
     fn other_app_profiles_map_to_ours_or_are_reported() {
+        let ours = |group: &str| resolve(&json!({"name": "Warm & Rich", "group": group}), &[]);
+        assert_eq!(ours("LightCraft"), Resolved::BuiltIn("lc.warm-rich".into()));
+        assert_eq!(ours("Film Pack"), Resolved::NotImported, "a pack's own profile of that name isn't ours");
         assert_eq!(resolve(&json!({"name": "Adobe Monochrome"}), &[]), Resolved::BuiltIn("lc.mono".into()));
         for n in ["Adobe Standard", "Camera Faithful", "Artistic 01", "B&W 12", "Vintage 3"] {
             assert_eq!(resolve(&json!({"name": n}), &[]), Resolved::OtherAppBuiltIn, "{n}");

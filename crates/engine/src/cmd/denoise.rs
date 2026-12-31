@@ -554,7 +554,7 @@ fn status_json(s: &Session, photo: Option<PhotoId>) -> Value {
     v
 }
 
-/// A per-photo switch, independent of the selection and Auto Sync. Turning on starts at 50%.
+/// A per-photo switch, independent of the selection and Auto Sync. Turning on starts at 75%: about as smooth as a photo needs, with some of its own grain left on hair and fabric.
 fn toggle(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "denoise.toggle";
     let id = match p.get("id") {
@@ -580,8 +580,8 @@ fn toggle(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     // The switch is its own setting: the Amount stays where it is (0 included) when it is flipped, so flipping compares
-    // with and without. A photo that never had an Amount starts at 50 the first time.
-    let amount = if on && d.enhance.denoise_on.is_none() && d.enhance.denoise <= 0.0 { 50.0 } else { d.enhance.denoise };
+    // with and without. A photo that never had an Amount starts at 75 the first time.
+    let amount = if on && d.enhance.denoise_on.is_none() && d.enhance.denoise <= 0.0 { 75.0 } else { d.enhance.denoise };
     if d.enhance.denoise != amount || d.enhance.denoise_on != Some(on) {
         s.end_interaction()?;
         d.enhance.denoise = amount;
@@ -670,7 +670,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "AI Denoise",
             [],
             None,
-            "{id?: photoId, enabled?: bool} → {id, enabled, amount} — turn AI Denoise on (50% initially) or off for one raw photo, independent of selection and Auto Sync; uses the built-in denoiser when no model is chosen",
+            "{id?: photoId, enabled?: bool} → {id, enabled, amount} — turn AI Denoise on (75% initially) or off for one raw photo, independent of selection and Auto Sync; uses the built-in denoiser when no model is chosen",
             always,
             toggle
         ),

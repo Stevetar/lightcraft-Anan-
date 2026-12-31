@@ -72,13 +72,20 @@ impl LightcraftApp {
 pub(crate) fn blocks_input(app: &LightcraftApp) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        !crate::channel::is_nightly() && app.updates_rt.updater.prompt_open()
+        !crate::channel::is_nightly() && app.updates_rt.updater.prompt_open() && !prompt_waits(app)
     }
     #[cfg(target_arch = "wasm32")]
     {
         let _ = app;
         false
     }
+}
+
+/// Whether the update prompt waits behind an open dialog (the first start's Welcome, Lens Profiles): drawn over it,
+/// it would cover that dialog's buttons. It opens once the dialog is closed.
+#[cfg(not(target_arch = "wasm32"))]
+fn prompt_waits(app: &LightcraftApp) -> bool {
+    app.updates_rt.updater.prompt_open() && app.ui.dialog.is_some()
 }
 
 pub(crate) fn check(app: &mut LightcraftApp) -> Result<Value, String> {
@@ -133,6 +140,9 @@ pub(crate) fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         if crate::channel::is_nightly() {
+            return;
+        }
+        if prompt_waits(app) {
             return;
         }
         // The close for a ready update waits until nothing is unsaved.
@@ -250,6 +260,12 @@ mod tests {
         });
         output.textures_delta.clear();
         assert!(app.updates_rt.updater.prompt_open());
+
+        assert!(blocks_input(&app));
+        app.ui.dialog = Some(crate::state::Dialog::Shortcuts);
+        assert!(!blocks_input(&app), "the dialog keeps the keyboard while the prompt waits behind it");
+        app.ui.dialog = None;
+        assert!(blocks_input(&app), "the prompt opens once the dialog is closed");
     }
 
     #[test]

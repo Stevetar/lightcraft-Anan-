@@ -207,6 +207,12 @@ pub struct AppSettings {
     /// (`view.reduceMotion`; see [`crate::motion`]). `None`: follow the system's Reduce Motion until
     /// the user chooses.
     pub reduce_motion: Option<bool>,
+    /// Settings ▸ Interface ▸ Essentials mode (`view.essentials`; see [`crate::essentials`]). `None`: not chosen yet;
+    /// the desktop app then turns it on at launch, other hosts show everything.
+    pub essentials: Option<bool>,
+    /// Settings ▸ Interface ▸ Balance each photo after a preset ([`crate::balance`]). `None`: not chosen yet; then it
+    /// goes with Essentials mode.
+    pub balance_presets: Option<bool>,
     /// The answer to the first-launch offer of the lens database (Download / Not Now; Settings ▸ General ▸ Lens
     /// profiles changes it). A value this version doesn't read asks again.
     #[serde(deserialize_with = "lenient")]
@@ -264,6 +270,8 @@ impl Default for AppSettings {
             loupe_info: LoupeInfo::default(),
             lightroom_import: LightroomImport::Ask,
             reduce_motion: None,
+            essentials: None,
+            balance_presets: None,
             lens_database: Default::default(),
         }
     }
@@ -351,6 +359,16 @@ pub const LOUPE_EDGE_STEP: usize = 64;
 pub const STANDARD_PREVIEW_EDGE: u32 = 2560;
 
 impl AppSettings {
+    /// Whether Essentials mode is on.
+    pub fn essentials_on(&self) -> bool {
+        self.essentials.unwrap_or(false)
+    }
+
+    /// Whether applying a preset also balances each photo.
+    pub fn balance_presets_on(&self) -> bool {
+        self.balance_presets.unwrap_or_else(|| self.essentials_on())
+    }
+
     /// The theme to show: the light theme in Light mode, or in Auto when `system` is light; the
     /// dark theme otherwise (Auto with no answer from the system included).
     pub fn theme(&self, system: Option<egui::Theme>) -> crate::theme::ThemeKind {

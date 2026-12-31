@@ -1,5 +1,114 @@
 # What's new in LightCraft
 
+## 2026-12-28
+
+### Balance Photo: true blues and greys, no orange dots on skin
+- Blue jeans, grey shirts and white cloth no longer lean lavender or pink: whites are looked for under a light somewhat cooler than the
+  camera's, and a photo ends cooler than before.
+- A preset's own white balance no longer stays on photos with nothing white in them: they get one from their own light.
+- In **Warm & Rich**, the colour for monks' robes leaves skin in shade alone, so cheeks and jaws no longer show scattered orange dots.
+  Photos without faces keep the wider range, for oranges and offerings.
+
+### Balance Photo: cleaner white, robes in full colour
+- Whites in halls of gold no longer end yellow-green: only truly white cloth, walls and windows set the white balance, and the tint stays
+  where lamps and daylight have it, unless most of the frame is white or the camera saw a lamp of another colour.
+- In **Warm & Rich**, monks' robes and oranges come out golden orange instead of a pale peach. Balance Photo adds a Point Color sample
+  for it, which you can see and change in the Edit panel. It checks every face it finds first: where the sample would leave orange patches on
+  one it is weaker or left out. This needs the face detector (Settings).
+
+### Balance Photo: brighter portraits, black clothes are not a night scene
+- With the face detector installed, a portrait (a large face) ends brighter than other frames; crowds, offerings and evening views
+  stay calmer.
+- Black clothes no longer make a day frame count as a night frame, which kept it dark and lifted its shadows.
+- A bright scene stays brighter and a dim one dimmer than before, and frames with little white in them are no longer held as dark.
+- White ends with a trace of pink instead of green level with the other colours, which turned skin yellow.
+- Glare lowers Highlights less, so white cloth stays whiter. For a dark face, less of the wall behind it may go fully white.
+
+### Warm & Rich: natural skin, richer robes
+- Skin is calmer, and fair and tanned skin change alike, so a face no longer shows patches. Saffron, gold and pink are deeper.
+  The redder folds and edges of a bright robe stay orange too, instead of turning pink. **Photos already using the profile
+  change.** Photos with other profiles don't.
+
+### Balance Photo: people first, white stays white
+- With the face detector installed (Settings ▸ Faces, 232 KB), a frame whose face is too dark is brightened for the face, and a
+  bright wall or window behind the person no longer holds it back. Without the detector the frame is judged as a whole.
+- Frames with much white in them (cloth, walls, sky) end brighter; gold, offerings and dim interiors stay calmer.
+- Glare is recognised in the unedited photo, so more such frames have Highlights and Whites lowered, all by the same amount. Other
+  frames keep the preset's Highlights and Whites.
+- White balance no longer goes all the way to a clinical white under warm light. Balancing a photo again changes nothing.
+
+### Warm & Rich: bright robes stay orange
+- A bright, saturated orange (robes, oranges, juice) used to turn pale pink when it was too bright for the display. With this
+  profile it now rolls off through orange-yellow. **Photos already using the profile change there**; skin, gold, reds, pinks and
+  whites stay as they were, and so do photos with other profiles.
+
+### Warm & Rich: calmer skin
+- Reds and oranges are less saturated, so skin in warm light no longer turns orange. **Photos already using the profile change
+  slightly**; pink and gold keep nearly the same depth.
+
+### AI Denoise starts at 75
+- Turning AI Denoise on for the first time uses an amount of 75 instead of 50. Photos that have an amount keep it.
+
+## 2026-12-26
+
+### New profile: Warm & Rich
+- **Warm & Rich** (Profile menu ▸ Basic) is made for ceremonies: natural warm skin that is never too orange, saffron and gold that
+  keep their colour in bright light, deeper pink fabric and a dark blue night sky. Whites and greys stay neutral.
+- Nothing changes on photos that don't use it. Its Amount slider goes from 0 to 200. For scripts: `develop.profile {"id": "lc.warm-rich"}`.
+- A preset can name any built-in profile: in an `.xmp` preset, a profile (`crs:Look`) with the group `LightCraft` and the profile's name.
+
+### Balance Photo respects the scene
+- A scene shot darker than others now stays somewhat darker after balancing, and a bright one somewhat brighter. Frames that
+  are far too dark are still brought up.
+
+### Presets balance each photo by themselves
+- Applying a preset now also balances every photo it goes on, as the Balance Photo button does: no second click. The preset
+  shows at once and the balance follows in the background. Preset and balance are one undo step for each photo.
+- It is **on by default in Essentials mode**, off otherwise. Settings ▸ Interface ▸ **Balance each photo after a preset** changes it.
+- For scripts and agents: `preset.apply {id, balance: true | false}`. Left out, the app follows the setting; without the app nothing is balanced.
+
+### Balance Photo: brighter night skies, less glare, steadier white
+- Night frames get their dark parts raised much further (Shadows, the curve's Shadows, then Blacks), so the sky shows its clouds.
+- Where too much of a frame is nearly white, Highlights and Whites come down until the light parts keep their detail.
+- Photos taken under the same light now get nearly the same white balance, however much cream wall or skin is in the frame.
+- Well-lit frames end a little brighter, and a selection is balanced about twice as fast.
+
+## 2026-12-25
+
+### Balance Photo evens out a set after a preset
+- The new **Balance Photo** button under Auto in the Edit panel (also Photo ▸ Balance Photo, and `develop.balance {ids?}` for scripts)
+  gives each selected photo its own Exposure and white balance, so photos edited with one preset match although their light
+  differed. Night frames also get Shadows and Blacks raised until the sky is no longer solid black. Everything else the preset set stays.
+- It works in the background on any number of photos, can be cancelled, and each photo is its own undo step. Photos that are
+  already balanced are left alone, and frames without real whites or greys (gold, saffron) keep their white balance.
+
+## 2026-12-24
+
+### Essentials mode
+- The desktop app now opens with the everyday photo tools only: import, cull, develop, crop, remove, mask, presets and
+  export. View ▸ Appearance ▸ Essentials Mode (or Settings ▸ Interface; `view.essentials {on?}` for scripts) shows everything again.
+  Nothing is removed: hidden tools keep their shortcuts, and a photo with Lens Blur or Calibration edits still shows
+  that section.
+- While it is on, only the next photo or two are prepared in the background, and no previews are built for the whole
+  view, so the processor and memory stay free for the photo on screen.
+
+### Windows knows how much memory the computer has
+- On Windows LightCraft couldn't read the size of the memory, so the check that refuses an export or a merge too big for
+  the computer never ran, and the caches took up to 1.5 GB on computers with little memory. Both now work as on macOS
+  and Linux.
+
+### Left and Right step through the photos after a slider was used
+- After a click or drag on an Edit slider, the Left and Right arrow keys did nothing. They now go to the previous and next
+  photo; Up and Down still move the slider.
+
+### Portrait raws open a little faster at full size
+- Turning a portrait photo upright now uses every processor core: about 0.05 s instead of 0.33 s for a 24-megapixel raw,
+  each time it is decoded at full size (zooming to 100 %, exporting).
+
+### The update offer waits for the open dialog
+- At the first start the update offer was drawn over the Welcome or Lens Profiles dialog and covered its buttons. It now
+  opens once that dialog is closed.
+
 ## 2026-10-29
 
 ### Select by a single star rating

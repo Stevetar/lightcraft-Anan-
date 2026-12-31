@@ -473,6 +473,41 @@ fn gamut_apply(r: vec3<f32>, luma: vec3<f32>, tg: f32, top: f32) -> vec3<f32> {
     return r;
 }
 
+// `finish::warm_roll_off`: an orange past `top` rolls off through yellow; other colours keep `grey`.
+fn warm_roll_off(c0: vec3<f32>, grey: vec3<f32>, luma: vec3<f32>, top: f32) -> vec3<f32> {
+    let amount = pf(F_WARM_ROLL);
+    if (amount <= 0.0 || c0.x <= top) {
+        return grey;
+    }
+    let o = dot(luma, grey);
+    let lo = min(c0.y, c0.z);
+    var c = c0;
+    if (lo < 0.0) {
+        c = o + (c0 - o) * (o / max(o - lo, 1e-9));
+    }
+    if (c.x <= top || c.y > c.x || c.y <= c.z) {
+        return grey;
+    }
+    let k = min(amount, 1.0) * sstep(0.8, 0.95, 1.0 - c.z / c.x) * sstep(0.02, 0.12, (c.y - c.z) / max(c.x - c.z, 1e-6));
+    if (k <= 0.0) {
+        return grey;
+    }
+    var q = c * top / c.x;
+    q.y = min(q.y + max(o - dot(luma, q), 0.0) / luma.y, top);
+    let yq = dot(luma, q);
+    let white = clamp((o - yq) / max(top - yq, 1e-6), 0.0, 1.0);
+    return grey + (q + (top - q) * white - grey) * k;
+}
+
+// `finish::fit_gamut`, with `tg` from `gamut_scale`.
+fn fit_gamut(r: vec3<f32>, luma: vec3<f32>, tg: f32, top: f32) -> vec3<f32> {
+    let grey = gamut_apply(r, luma, tg, top);
+    if (tg < 1.0) {
+        return warm_roll_off(r, grey, luma, top);
+    }
+    return grey;
+}
+
 @compute @workgroup_size(16, 16)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let w = pu(F_W);
@@ -656,7 +691,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let mx = max(d.x, max(d.y, d.z));
     if (mx > peak) {
         let t = clamp((mx - peak) / max(mx - o, 1e-6), 0.0, 1.0);
-        d = d + (o - d) * t;
+        d = warm_roll_off(d, d + (o - d) * t, vec3<f32>(0.2627, 0.6780, 0.0593), peak);
     }
 
     // --- process V4: calibrated Contrast, Blacks
@@ -722,7 +757,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (pu(F_PROOF_DEST_WARN) != 0u && out_of_gamut(q0, tq)) {
             warn = 1u;
         }
-        r = mul3(mat_at(F_PROOF_OUT), gamut_apply(q0, vec3<f32>(pf(F_PROOF_Y), pf(F_PROOF_Y + 1u), pf(F_PROOF_Y + 2u)), tq, peak));
+        r = mul3(mat_at(F_PROOF_OUT), fit_gamut(q0, vec3<f32>(pf(F_PROOF_Y), pf(F_PROOF_Y + 1u), pf(F_PROOF_Y + 2u)), tq, peak));
     } else {
         r = mul3(mat_at(F_OUT_M), d);
     }
@@ -731,7 +766,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (pu(F_PROOF) != 0u && pu(F_PROOF_DISP_WARN) != 0u && warn == 0u && out_of_gamut(r, tg)) {
         warn = 2u;
     }
-    r = gamut_apply(r, oy, tg, peak);
+    r = fit_gamut(r, oy, tg, peak);
 
     // --- encode, curves, grain
     var e = vec3<f32>(encode_srgb(r.x), encode_srgb(r.y), encode_srgb(r.z));

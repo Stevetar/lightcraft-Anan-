@@ -41,6 +41,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                     ("masking", Icon::Mask, RightPanel::Masking, "Masking (M)"),
                     ("redeye", Icon::Eye, RightPanel::RedEye, "Red Eye"),
                 ] {
+                    if crate::essentials::hides_command(app, &format!("panel.{id}")) {
+                        continue;
+                    }
                     let on = app.ui.right == panel || (panel == RightPanel::Edit && app.ui.right == RightPanel::Profiles);
                     if icon_button(ui, id, icon, sz, on, has_photo, tip).clicked() {
                         let _ = app.run(&format!("panel.{id}"), json!({}));
@@ -50,7 +53,10 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                     }
                 }
                 separator(ui, &t);
-                if icon_button(ui, "versions", Icon::Versions, sz, app.ui.right == RightPanel::Versions, has_photo, "Versions (Shift+V)").clicked() {
+                if !crate::essentials::hides_command(app, "panel.versions")
+                    && icon_button(ui, "versions", Icon::Versions, sz, app.ui.right == RightPanel::Versions, has_photo, "Versions (Shift+V)")
+                        .clicked()
+                {
                     let _ = app.run("panel.versions", json!({}));
                 }
                 if icon_button(ui, "activity", Icon::Activity, sz, app.ui.right == RightPanel::Activity, true, "History & Activity (Y)").clicked() {

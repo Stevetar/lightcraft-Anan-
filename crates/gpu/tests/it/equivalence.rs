@@ -1262,6 +1262,24 @@ fn look_lut(n: usize, domain_max: f32) -> lightcraft_pipeline::lut::Lut3d {
     lightcraft_pipeline::lut::Lut3d { size: n, data, domain_min: [0.0; 3], domain_max: [domain_max; 3], title: None }
 }
 
+/// Warm & Rich rolls bright oranges off its own way, in both renderers.
+#[test]
+fn warm_rich_matches() {
+    if !gpu() {
+        return;
+    }
+    // saturated oranges, reds and skin tones, from dark to well past white
+    let src = Arc::new(Rgb32f::from_fn(640, 400, |x, y| {
+        let (v, g) = (x as f32 / 640.0 * 1.6, y as f32 / 400.0);
+        [v, v * g, v * g * (y % 40) as f32 / 40.0]
+    }));
+    let mut s = DevelopSettings::default();
+    s.profile.id = "lc.warm-rich".into();
+    for raw in [false, true] {
+        check(&format!("warm & rich, raw {raw}"), &src, &SourceInfo { raw, ..Default::default() }, &s, &RenderRequest::fit(640, 640));
+    }
+}
+
 /// LUT profiles render on the GPU (the table is applied after grain, blended by the amount).
 #[test]
 fn lut_profiles_match() {
