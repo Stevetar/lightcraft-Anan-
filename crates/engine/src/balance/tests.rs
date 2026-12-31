@@ -96,7 +96,19 @@ fn a_presets_white_balance_gives_way_to_the_photos_own_light() {
 /// White cloth in warm light looks cream as shot, and a pale blue shirt beside it white. The cloth is what is white.
 #[test]
 fn a_blue_shirt_is_not_taken_for_white_cloth() {
-    let (d, ..) = balanced(|x, _| if x < 40 { [0.56, 0.5, 0.41] } else if x < 70 { [0.46, 0.5, 0.55] } else { [0.06; 3] }, &json!({}), None);
+    let (d, ..) = balanced(
+        |x, _| {
+            if x < 40 {
+                [0.56, 0.5, 0.41]
+            } else if x < 70 {
+                [0.46, 0.5, 0.55]
+            } else {
+                [0.06; 3]
+            }
+        },
+        &json!({}),
+        None,
+    );
     assert!(1e6 / d.wb.temp > 1e6 / 5200.0 + 20.0, "{:?}", d.wb);
 }
 
