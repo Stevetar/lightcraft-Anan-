@@ -220,6 +220,30 @@ mod tests {
         }
     }
 
+    /// A camera's own look bleaches bright colours. A robe in the sun comes through that orange, not pink;
+    /// photos edited before process V15 stay as they were.
+    #[test]
+    fn warm_rich_keeps_a_robe_in_the_sun_orange() {
+        let knots = std::array::from_fn(|i| {
+            let x = 0.004 * 1.18f32.powi(i as i32);
+            [x, 1.0 - (-2.0 * x).exp()]
+        });
+        let tone = crate::tone::CameraTone::new(knots).unwrap().with_chroma([1.3, 1.2, 1.1, 1.0, 0.9, 0.7, 0.5, 0.4]);
+        let info = SourceInfo { raw: true, camera_tone: tone, ..Default::default() };
+        let threads = |process: lightcraft_develop::Process| {
+            let mut s = DevelopSettings { process: process.version(), ..Default::default() };
+            s.profile.id = WARM_RICH.into();
+            [0.02f32, 0.06, 0.1].map(|blue| {
+                let img = Arc::new(Rgb32f::from_fn(32, 32, |_, _| [1.6, 0.5, 1.6 * blue]));
+                let out = render(&img, &info, &s, &RenderRequest::fit(32, 32)).image;
+                let [r, _, b, _] = out.data[16 * 32 + 16].map(f64::from);
+                r - b
+            })
+        };
+        let (old, new) = (threads(lightcraft_develop::Process::V14), threads(lightcraft_develop::Process::V15));
+        assert!(new.iter().zip(&old).all(|(n, o)| n > o), "deeper: {old:?} → {new:?}");
+    }
+
     #[test]
     fn robe_samples_give_bright_saffron_its_full_colour() {
         let look = DevelopSettings { profile: lightcraft_develop::Profile { id: WARM_RICH.into(), ..Default::default() }, ..Default::default() };

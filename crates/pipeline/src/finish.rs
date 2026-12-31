@@ -103,10 +103,10 @@ impl GrainModel {
                     seed: g.seed,
                 })
             }),
-            Process::V7 | Process::V8 | Process::V10 | Process::V13 | Process::V14 if draft => {
+            Process::V7 | Process::V8 | Process::V10 | Process::V13 | Process::V14 | Process::V15 if draft => {
                 crate::crystal::CrystalGrain::draft(g, px_per_long).map(GrainModel::Crystal)
             }
-            Process::V7 | Process::V8 | Process::V10 | Process::V13 | Process::V14 => {
+            Process::V7 | Process::V8 | Process::V10 | Process::V13 | Process::V14 | Process::V15 => {
                 crate::crystal::CrystalGrain::new(g, px_per_long).map(GrainModel::Crystal)
             }
         }
@@ -230,6 +230,8 @@ pub struct FinishParams {
     /// How far a bright orange past the output's range rolls off towards yellow instead of grey (0..1,
     /// [`warm_roll_off`]); 0 unless the profile asks for it.
     pub warm_roll: f32,
+    /// 1 from process V15: those oranges keep an even orange, 0 before.
+    pub warm_even: f32,
 }
 
 pub struct FinishParamsInput<'a> {
@@ -270,6 +272,7 @@ impl FinishParams {
         FinishParams {
             peak,
             warm_roll: crate::profiles::warm_roll(s),
+            warm_even: if s.process.process() >= Process::V15 { 1.0 } else { 0.0 },
             calib: if calibration { crate::colorops::calibration_matrix(&s.calibration) } else { None },
             shadow_tint: if calibration { (s.calibration.shadows_tint / 100.0) as f32 } else { 0.0 },
             tone: base_tone(s, info, peak),
@@ -387,7 +390,7 @@ pub fn base_tone(s: &DevelopSettings, info: &SourceInfo, peak: f32) -> ToneMap {
         },
         // V4, with a raw's tone curve rolling off into white in stops: a camera curve past its last
         // knot, the generic curve from half a stop below its white point instead of clipping (issue #1632)
-        Process::V5 | Process::V6 | Process::V7 | Process::V8 | Process::V10 | Process::V13 | Process::V14 => {
+        Process::V5 | Process::V6 | Process::V7 | Process::V8 | Process::V10 | Process::V13 | Process::V14 | Process::V15 => {
             match info.camera_tone.as_ref().filter(|_| info.raw) {
                 Some(curve) => ToneMap::camera_rolloff_hdr(curve, 0.0, l.whites, 0.0, peak),
                 None if info.raw => ToneMap::rolloff_hdr(l.contrast, l.whites, l.blacks, peak),
@@ -527,14 +530,17 @@ pub(crate) fn finish_with<T: Copy + Default + Send>(
             let yl = luminance_2020(c);
             let o = fp.tone.apply(yl);
             let mut d = if yl > 1e-9 { c.map(|v| v * o / yl) } else { [0.0; 3] };
-            let k = fp.tone.chroma_scale(o);
+            let mut k = fp.tone.chroma_scale(o);
+            if k < 1.0 && fp.warm_roll * fp.warm_even > 0.0 {
+                k += (1.0 - k) * fp.warm_roll.min(1.0) * orange(d, 1.0);
+            }
             if k != 1.0 {
                 d = d.map(|v| o + (v - o) * k);
             }
             let mx = d[0].max(d[1]).max(d[2]);
             if mx > peak {
                 let t = ((mx - peak) / (mx - o).max(1e-6)).clamp(0.0, 1.0);
-                d = warm_roll_off(d, d.map(|v| v + (o - v) * t), LUMA_2020, peak, fp.warm_roll);
+                d = warm_roll_off(d, d.map(|v| v + (o - v) * t), LUMA_2020, peak, fp.warm_roll, fp.warm_even);
             }
 
             // --- process V4: calibrated Contrast, Blacks (ProPhoto with the sRGB transfer)
@@ -590,7 +596,7 @@ pub(crate) fn finish_with<T: Copy + Default + Send>(
                 }
                 Some(pp) => {
                     let q0 = mul3(&pp.to_proof, d);
-                    let (q, t) = fit_gamut(q0, pp.luma, peak, fp.warm_roll);
+                    let (q, t) = fit_gamut(q0, pp.luma, peak, fp.warm_roll, fp.warm_even);
                     if pp.dest_warning && out_of_gamut(q0, t) {
                         warn = Some(crate::output::PROOF_DEST_WARNING);
                     }
@@ -598,7 +604,7 @@ pub(crate) fn finish_with<T: Copy + Default + Send>(
                 }
                 None => mul3(to_out, d),
             };
-            let (mapped, t) = fit_gamut(r, *out_luma, peak, fp.warm_roll);
+            let (mapped, t) = fit_gamut(r, *out_luma, peak, fp.warm_roll, fp.warm_even);
             if fp.proof.as_ref().is_some_and(|pp| pp.display_warning) && warn.is_none() && out_of_gamut(r, t) {
                 warn = Some(crate::output::PROOF_DISPLAY_WARNING);
             }
@@ -683,19 +689,31 @@ const LUMA_2020: [f32; 3] = [0.2627, 0.6780, 0.0593];
 
 /// [`gamut_map_to`], with [`warm_roll_off`] for the oranges.
 #[inline]
-fn fit_gamut(r: [f32; 3], luma: [f32; 3], peak: f32, warm: f32) -> ([f32; 3], f32) {
+fn fit_gamut(r: [f32; 3], luma: [f32; 3], peak: f32, warm: f32, even: f32) -> ([f32; 3], f32) {
     let (grey, t) = gamut_map_to(r, luma, peak);
-    (if t < 1.0 { warm_roll_off(r, grey, luma, peak, warm) } else { grey }, t)
+    (if t < 1.0 { warm_roll_off(r, grey, luma, peak, warm, even) } else { grey }, t)
 }
 
-/// Where a saturated orange goes when its red is past `peak`. Mixed with grey until it fits (`grey`), it turns pale
-/// pink. Here it keeps its colour: red stops at `peak`, green makes up the lost luminance, so it rolls off through
-/// orange-yellow, and only what yellow cannot reach goes to white. The luminance is that of `grey`.
-///
-/// Skin, also deeply tanned skin in warm light, is less saturated and reds hold hardly any green: both keep `grey`, with
-/// soft limits in between.
+/// How much of a saturated orange `c` is, 0 to 1. Skin, also deeply tanned skin in warm light, is less saturated and reds
+/// hold hardly any green: both are none, with soft limits in between. (The narrow limits of processes before V15, `even` 0, part the
+/// threads of a robe in the sun, and its noise, into specks of two colours.)
 #[inline]
-pub fn warm_roll_off(c: [f32; 3], grey: [f32; 3], luma: [f32; 3], peak: f32, amount: f32) -> [f32; 3] {
+fn orange([r, g, b]: [f32; 3], even: f32) -> f32 {
+    if r <= 0.0 || g > r || g <= b {
+        return 0.0;
+    }
+    smooth(0.8 - 0.15 * even, 0.95 - 0.05 * even, 1.0 - b / r) * smooth(0.02, 0.12, (g - b) / (r - b).max(1e-6))
+}
+
+/// How much of the luminance a bright orange loses as its red stops at the peak comes back, as yellow and white, from
+/// process V15. (All of it before.)
+const ROLL_LIGHT: f32 = 0.25;
+
+/// Where a saturated orange goes when its red is past `peak`. Mixed with grey until it fits (`grey`), it turns pale
+/// pink. Here it keeps its colour: red stops at `peak`, and green and white make up a part of the lost luminance.
+/// Everything else keeps `grey` ([`orange`]).
+#[inline]
+pub fn warm_roll_off(c: [f32; 3], grey: [f32; 3], luma: [f32; 3], peak: f32, amount: f32, even: f32) -> [f32; 3] {
     if amount <= 0.0 || c[0] <= peak {
         return grey;
     }
@@ -704,17 +722,14 @@ pub fn warm_roll_off(c: [f32; 3], grey: [f32; 3], luma: [f32; 3], peak: f32, amo
     // a colour outside the output's primaries first moves to their edge
     let lo = c[1].min(c[2]);
     let c = if lo < 0.0 { c.map(|v| o + (v - o) * (o / (o - lo).max(1e-9))) } else { c };
-    let [r, g, b] = c;
-    if r <= peak || g > r || g <= b {
+    let light = 1.0 + (ROLL_LIGHT - 1.0) * even;
+    let k = amount.min(1.0) * orange(c, even);
+    if k <= 0.0 || c[0] <= peak {
         return grey;
     }
-    let k = amount.min(1.0) * smooth(0.8, 0.95, 1.0 - b / r) * smooth(0.02, 0.12, (g - b) / (r - b).max(1e-6));
-    if k <= 0.0 {
-        return grey;
-    }
-    let mut q = c.map(|v| v * peak / r);
-    q[1] = (q[1] + (o - y(q)).max(0.0) / luma[1]).min(peak);
-    let white = ((o - y(q)) / (peak - y(q)).max(1e-6)).clamp(0.0, 1.0);
+    let mut q = c.map(|v| v * peak / c[0]);
+    q[1] = (q[1] + light * (o - y(q)).max(0.0) / luma[1]).min(peak);
+    let white = light * ((o - y(q)) / (peak - y(q)).max(1e-6)).clamp(0.0, 1.0);
     std::array::from_fn(|i| grey[i] + (q[i] + (peak - q[i]) * white - grey[i]) * k)
 }
 

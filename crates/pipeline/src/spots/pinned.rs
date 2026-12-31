@@ -302,7 +302,7 @@ mod tests {
             assert_eq!(HealMethod::of(&on(p)), HealMethod::Averaged, "{p:?}");
         }
         assert_eq!(HealMethod::of(&on(Process::V14)), HealMethod::Pinned);
-        assert_eq!(Process::LATEST, Process::V14);
+        assert_eq!(Process::LATEST, Process::V15);
         assert_eq!(HealMethod::of(&DevelopSettings::default()), HealMethod::Pinned, "new photos get the latest process");
     }
 

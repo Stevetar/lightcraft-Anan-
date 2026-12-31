@@ -110,12 +110,22 @@ const COOLER: f64 = 65.0;
 /// in each, and how much the whites have a say.
 const LAMPS_TO_SUN: (f64, f64) = (5.5, 10.5);
 const COOLER_LAMPS: f64 = 75.0;
-const COOLER_SUN: f64 = 6.0;
+const COOLER_SUN: f64 = 12.0;
 const WHITES_SAY: f64 = 0.25;
 /// Presets calm orange for skin under lamps. In sun, skin has no orange to spare and robes look faded: there the look for
 /// ceremonies has at least this Orange Saturation, and this much less by the light of lamps.
-const SUN_ORANGE: f64 = 12.0;
+const SUN_ORANGE: f64 = 14.0;
 const LAMP_ORANGE: f64 = 80.0;
+/// In full sun the look also turns yellow cloth green. The most orange Luminance and yellow Hue may be there.
+const SUN_ORANGE_LUM: f64 = 0.0;
+const LAMP_ORANGE_LUM: f64 = 10.0;
+const SUN_YELLOW: f64 = -15.0;
+/// How much greener than its whites say a photo in the sun ends: their trace of pink shows on shirts there.
+const SUN_TINT: f64 = -4.0;
+/// Black behind people in the sun is a dark hall, not a night sky: it stays black, the frame ends this much darker than a
+/// night frame, and Highlights and Shadows hold what the sun is on and what it is not.
+const DARK_HALL: f64 = 0.05;
+const DARK_HALL_LIGHT: (f64, f64) = (-100.0, 100.0);
 /// How much (mired) of the light's warmth the whites keep at least.
 const WARMTH: f64 = 2.0;
 /// How much cooler than as shot (mired) whites are looked for. Under the light as shot real white is cream and bluish
@@ -427,8 +437,16 @@ impl Input {
             SourceRef::Loaded(l) => l.info_or(self.job.info.clone()),
             _ => self.job.info.clone(),
         };
+        if self.dark_hall(&base) {
+            let l = &mut s.light;
+            (l.highlights, l.shadows) = (l.highlights.min(DARK_HALL_LIGHT.0), l.shadows.max(DARK_HALL_LIGHT.1));
+            img = self.render(&s)?;
+        }
         if let (Some(sun), false) = (self.light.map(sun_in).filter(|sun| *sun > 0.0), profiles::robe_samples(&s).is_empty()) {
-            s.mixer.orange.sat = s.mixer.orange.sat.max((SUN_ORANGE - LAMP_ORANGE * (1.0 - sun)).round());
+            let m = &mut s.mixer;
+            m.orange.sat = m.orange.sat.max((SUN_ORANGE - LAMP_ORANGE * (1.0 - sun)).round());
+            m.orange.lum = m.orange.lum.min((LAMP_ORANGE_LUM + (SUN_ORANGE_LUM - LAMP_ORANGE_LUM) * sun).round());
+            m.yellow.hue = m.yellow.hue.min((SUN_YELLOW * sun).round());
             img = self.render(&s)?;
         }
         let wb = (s.treatment == Treatment::Color).then(|| Wb::new(info));
@@ -445,6 +463,11 @@ impl Input {
         }
         self.colour_robes(&mut s)?;
         Ok(s)
+    }
+
+    /// Whether the frame's black is that of a hall behind people in the sun.
+    fn dark_hall(&self, base: &Measure) -> bool {
+        base.black > NIGHT && self.light.is_some_and(|light| light >= LAMPS_TO_SUN.1)
     }
 
     /// Adds the strongest of the look's robe samples that leaves every face as it is, when there are robes to colour.
@@ -480,7 +503,9 @@ impl Input {
     /// Moves Exposure to the mean brightness a frame like `base` should have, brighter when the face in it is darker than
     /// a face should be (a white wall behind doesn't hold it down), then lifts a night sky. `img` is `s` rendered, before and after.
     fn balance_tone(&mut self, s: &mut DevelopSettings, img: &mut Rgba8, base: &Measure) -> std::result::Result<(), String> {
-        let (target, night) = (base.target_mean(self.face.map_or(0.0, |f| f64::from(f[2] - f[0]))), base.black > NIGHT);
+        let hall = self.dark_hall(base);
+        let target = base.target_mean(self.face.map_or(0.0, |f| f64::from(f[2] - f[0]))) - if hall { DARK_HALL } else { 0.0 };
+        let night = base.black > NIGHT && !hall;
         let most_blown = if self.face.is_some() { BLOWN_BEHIND } else { BLOWN_MAX };
         // the highest exposure known not to blow too much (or the photo's own), and the lowest known to: a cooler white
         // balance can blow what was fine before it
@@ -598,7 +623,7 @@ impl Input {
             None if gold => solved,
             None => (solved - WARMTH).min((solved + shot_mired + COOLER) / 2.0),
         };
-        self.set_white(photo, wb, (mired, tint), img)
+        self.set_white(photo, wb, (mired, tint + SUN_TINT * self.light.map_or(0.0, sun_in)), img)
     }
 
     /// Gives `photo` the white balance `to` (mired, tint) unless it is there already. `img` is it rendered, before and after.

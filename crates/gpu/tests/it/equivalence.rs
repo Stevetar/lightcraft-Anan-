@@ -1275,8 +1275,17 @@ fn warm_rich_matches() {
     }));
     let mut s = DevelopSettings::default();
     s.profile.id = "lc.warm-rich".into();
-    for raw in [false, true] {
-        check(&format!("warm & rich, raw {raw}"), &src, &SourceInfo { raw, ..Default::default() }, &s, &RenderRequest::fit(640, 640));
+    let knots = std::array::from_fn(|i| {
+        let x = 0.004 * 1.18f32.powi(i as i32);
+        [x, 1.0 - (-2.0 * x).exp()]
+    });
+    let curve = lightcraft_pipeline::tone::CameraTone::new(knots).unwrap().with_chroma([1.3, 1.2, 1.1, 1.0, 0.9, 0.7, 0.5, 0.4]);
+    for process in [Process::V14, Process::V15] {
+        s.process = process.version();
+        for (raw, camera_tone) in [(false, None), (true, None), (true, curve)] {
+            let info = SourceInfo { raw, camera_tone, ..Default::default() };
+            check(&format!("warm & rich, {process:?}, raw {raw}"), &src, &info, &s, &RenderRequest::fit(640, 640));
+        }
     }
 }
 

@@ -372,6 +372,18 @@ fn a_photo_in_the_sun_keeps_its_warmth_and_its_orange() {
     assert_eq!(run(&plain, Some(13.0)).mixer, plain.mixer, "other looks keep their colours");
 }
 
+/// The black behind people in the sun is a hall, not a night sky: it stays black. Balancing twice changes nothing.
+#[test]
+fn a_dark_hall_behind_people_in_the_sun_stays_black() {
+    let (mut s, id) = photo(0.5, [1.0; 3], 0.4);
+    let mut run = |look: DevelopSettings, light| Input { light, ..Input::with(&mut s, id, Arc::new(look)).unwrap() }.run().unwrap();
+    let (night, hall) = (run(warm_rich(), Some(4.0)), run(warm_rich(), Some(13.0)));
+    assert!(night.light.blacks > hall.light.blacks && hall.light.blacks <= 0.0, "{:?} {:?}", night.light, hall.light);
+    assert!(hall.light.highlights < night.light.highlights, "what the sun is on keeps its colour");
+    let again = run(hall.clone(), Some(13.0));
+    assert_eq!((again.light.blacks, again.light.highlights, again.mixer), (hall.light.blacks, hall.light.highlights, hall.mixer));
+}
+
 /// Sun or not, white that is blue as shot is the camera's error, and is put right.
 #[test]
 fn a_blue_cast_in_the_sun_gets_warmer() {

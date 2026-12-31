@@ -2,6 +2,12 @@
 
 ## 2026-12-31
 
+### Warm & Rich: robes in the sun stay orange
+- In **Warm & Rich**, cloth in full sun no longer fades to pink or breaks up into yellow and pink specks when the photo is brightened:
+  bright oranges and robes keep an even orange. Photos you have already edited stay as they are; Update to Current Process gives them this.
+- Balance Photo: a dark hall behind people in the sun stays black instead of turning into purple haze, and white shirts in the sun lose
+  their trace of pink.
+
 ### Balance Photo: sunlight keeps its warmth
 - Balance Photo now reads from the exposure how bright the light was. Photos taken in the sun stay close to the camera's own white balance
   instead of turning blue; photos by lamplight are still cooled. Photos taken with flash or without exposure data are balanced as before.

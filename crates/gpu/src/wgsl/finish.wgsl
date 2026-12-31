@@ -473,7 +473,18 @@ fn gamut_apply(r: vec3<f32>, luma: vec3<f32>, tg: f32, top: f32) -> vec3<f32> {
     return r;
 }
 
-// `finish::warm_roll_off`: an orange past `top` rolls off through yellow; other colours keep `grey`.
+// `finish::orange`: how much of a saturated orange `c` is.
+fn orange(c: vec3<f32>, even: f32) -> f32 {
+    if (c.x <= 0.0 || c.y > c.x || c.y <= c.z) {
+        return 0.0;
+    }
+    return sstep(0.8 - 0.15 * even, 0.95 - 0.05 * even, 1.0 - c.z / c.x) * sstep(0.02, 0.12, (c.y - c.z) / max(c.x - c.z, 1e-6));
+}
+
+// `finish::ROLL_LIGHT`
+const ROLL_LIGHT: f32 = 0.25;
+
+// `finish::warm_roll_off`: an orange past `top` keeps its colour; other colours keep `grey`.
 fn warm_roll_off(c0: vec3<f32>, grey: vec3<f32>, luma: vec3<f32>, top: f32) -> vec3<f32> {
     let amount = pf(F_WARM_ROLL);
     if (amount <= 0.0 || c0.x <= top) {
@@ -485,17 +496,16 @@ fn warm_roll_off(c0: vec3<f32>, grey: vec3<f32>, luma: vec3<f32>, top: f32) -> v
     if (lo < 0.0) {
         c = o + (c0 - o) * (o / max(o - lo, 1e-9));
     }
-    if (c.x <= top || c.y > c.x || c.y <= c.z) {
-        return grey;
-    }
-    let k = min(amount, 1.0) * sstep(0.8, 0.95, 1.0 - c.z / c.x) * sstep(0.02, 0.12, (c.y - c.z) / max(c.x - c.z, 1e-6));
-    if (k <= 0.0) {
+    let even = pf(F_WARM_EVEN);
+    let light = 1.0 + (ROLL_LIGHT - 1.0) * even;
+    let k = min(amount, 1.0) * orange(c, even);
+    if (k <= 0.0 || c.x <= top) {
         return grey;
     }
     var q = c * top / c.x;
-    q.y = min(q.y + max(o - dot(luma, q), 0.0) / luma.y, top);
+    q.y = min(q.y + light * max(o - dot(luma, q), 0.0) / luma.y, top);
     let yq = dot(luma, q);
-    let white = clamp((o - yq) / max(top - yq, 1e-6), 0.0, 1.0);
+    let white = light * clamp((o - yq) / max(top - yq, 1e-6), 0.0, 1.0);
     return grey + (q + (top - q) * white - grey) * k;
 }
 
@@ -684,7 +694,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (yl > 1e-9) {
         d = c * o / yl;
     }
-    let k = chroma_scale(o);
+    var k = chroma_scale(o);
+    if (k < 1.0 && pf(F_WARM_ROLL) * pf(F_WARM_EVEN) > 0.0) {
+        k = k + (1.0 - k) * min(pf(F_WARM_ROLL), 1.0) * orange(d, 1.0);
+    }
     if (k != 1.0) {
         d = vec3<f32>(o) + (d - vec3<f32>(o)) * k;
     }
