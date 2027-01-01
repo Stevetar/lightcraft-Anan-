@@ -120,10 +120,19 @@ const LAMP_ORANGE: f64 = 80.0;
 const SUN_ORANGE_LUM: f64 = 0.0;
 const LAMP_ORANGE_LUM: f64 = 10.0;
 const SUN_YELLOW: f64 = -15.0;
-/// In full sun the look gives way to its sunlight one. The most Highlights, Shadows, Whites, Blacks and Vibrance may be
-/// there: what the sun is on keeps its colour, and shade its depth.
+/// In full sun the look gives way to its sunlight one. Highlights (at most), Shadows, Whites, Blacks and the most
+/// Vibrance there: what the sun is on keeps its colour, and shade its depth.
 const SUN_LIGHT: [f64; 4] = [-100.0, 45.0, -45.0, -28.0];
 const SUN_VIBRANCE: f64 = 28.0;
+/// Haze and stray light leave some of those photos without shade. The luminance a hundredth of the pixels are below from
+/// which shade is pulled down, and where it is in full, and the Shadows and Whites then.
+const FLOATS: (f64, f64) = (0.065, 0.19);
+const DEEP_LIGHT: (f64, f64) = (-50.0, -25.0);
+/// A frame with this much near black in its unedited look has something black in the haze: it shows sooner, and Blacks
+/// bring it back. (Without, they would only redden robes.)
+const VEILED: f64 = 0.1;
+const VEILED_FLOATS: (f64, f64) = (0.04, 0.09);
+const VEILED_BLACKS: f64 = -68.0;
 /// How much darker than others a frame in that look ends, but for one with a dark hall: its shade has depth.
 const SUN_DEEPER: f64 = 0.03;
 /// In front of a dark hall the exposure takes more of the colour: Shadows there, the least orange Saturation, the most
@@ -165,8 +174,9 @@ const EV_REACH: f64 = 3.0;
 pub struct Measure {
     /// Mean luminance.
     pub mean: f64,
-    /// The luminance a tenth of the pixels are below.
+    /// The luminance a tenth of the pixels are below, and a hundredth.
     pub p10: f64,
+    pub p1: f64,
     /// The fraction of near-black pixels.
     pub black: f64,
     /// The fraction of blown pixels, and of nearly white ones.
@@ -249,12 +259,13 @@ impl Measure {
                 }
             }
         }
-        let tenth = lum.len() / 10;
-        let p10 = *lum.select_nth_unstable_by(tenth, f64::total_cmp).1;
+        lum.sort_unstable_by(f64::total_cmp);
+        let below = |share: usize| lum.get(lum.len() / share).copied().unwrap_or(0.0);
         let [r, g, b] = acc.map(|a| if count > 0.0 { a / count } else { 0.0 });
         Measure {
             mean: sum / n,
-            p10,
+            p10: below(10),
+            p1: below(100),
             black: black / n,
             blown: blown / n,
             glare: glare / n,
@@ -310,6 +321,18 @@ fn light_value(meta: &lightcraft_catalog::Meta) -> Option<f64> {
 /// How much of light this bright (EV at ISO 100) is sun: from 0, lamps, to 1.
 fn sun_in(light: f64) -> f64 {
     ((light - LAMPS_TO_SUN.0) / (LAMPS_TO_SUN.1 - LAMPS_TO_SUN.0)).clamp(0.0, 1.0)
+}
+
+/// Pulls down the shade of a photo in the sunlight look by how far its darkest tones, `dark`, float.
+fn deepen_shade(s: &mut DevelopSettings, dark: f64, veiled: bool) {
+    let (from, full) = if veiled { VEILED_FLOATS } else { FLOATS };
+    let by = ((dark - from) / (full - from)).clamp(0.0, 1.0);
+    let towards = |v: &mut f64, to: f64| *v = (*v + (to - *v) * by).round();
+    towards(&mut s.light.shadows, DEEP_LIGHT.0);
+    towards(&mut s.light.whites, DEEP_LIGHT.1);
+    if veiled {
+        towards(&mut s.light.blacks, VEILED_BLACKS);
+    }
 }
 
 /// Whether Balance Photo added this sample.
@@ -460,10 +483,10 @@ impl Input {
         }
         let sun = self.light.map_or(0.0, sun_in);
         if sun >= 1.0 && profiles::use_sunlight(&mut s) {
+            // (set, not capped: the shade pulled down by an earlier balance is measured afresh)
             let l = &mut s.light;
-            for (v, most) in [&mut l.highlights, &mut l.shadows, &mut l.whites, &mut l.blacks].into_iter().zip(SUN_LIGHT) {
-                *v = v.min(most);
-            }
+            l.highlights = l.highlights.min(SUN_LIGHT[0]);
+            [l.shadows, l.whites, l.blacks] = [SUN_LIGHT[1], SUN_LIGHT[2], SUN_LIGHT[3]];
             s.color.vibrance = s.color.vibrance.min(SUN_VIBRANCE);
             if self.dark_hall(&base) {
                 s.light.shadows = DARK_HALL_SHADOWS;
@@ -493,6 +516,9 @@ impl Input {
             if s == before {
                 break;
             }
+        }
+        if profiles::is_sunlight(&s) && sun >= 1.0 {
+            deepen_shade(&mut s, Measure::of(&img).p1, base.black > VEILED);
         }
         // (the sunlight look has none: its oranges have their colour)
         self.colour_robes(&mut s)?;

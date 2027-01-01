@@ -12,7 +12,7 @@
 - **Warm & Rich Sunlight** (Profile menu ▸ Basic) is Warm & Rich for full sun: robes stay a deep orange, tanned skin keeps its tan without
   orange patches, and shade keeps its depth. For scripts: `develop.profile {"id": "lc.warm-sun"}`.
 - Balance Photo gives it to photos in **Warm & Rich** whose exposure says they were taken in full sun, and sets the light and colour that go
-  with it. All of it shows in the usual sliders, so you can fine-tune from there. Photos by lamplight and other looks are balanced as before.
+  with it. Where haze or stray light leaves no real shade, it pulls Shadows down too. All of it shows in the usual sliders, so you can fine-tune from there. Photos by lamplight and other looks are balanced as before.
 
 ### Balance Photo: sunlight keeps its warmth
 - Balance Photo now reads from the exposure how bright the light was. Photos taken in the sun stay close to the camera's own white balance

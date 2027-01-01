@@ -384,6 +384,21 @@ fn a_dark_hall_behind_people_in_the_sun_stays_black() {
     assert_eq!((again.light.blacks, again.light.highlights, again.mixer), (hall.light.blacks, hall.light.highlights, hall.mixer));
 }
 
+/// Haze in the sun lifts the darkest tones: there the shade is pulled down, as much by a second balance, and a photo that
+/// has real black keeps its own.
+#[test]
+fn shade_that_floats_in_the_sun_is_pulled_down() {
+    let mut run = |dark: f32| {
+        let (mut s, id) = photo(0.5, [1.0; 3], dark);
+        let mut run = |look: DevelopSettings| Input { light: Some(13.0), ..Input::with(&mut s, id, Arc::new(look)).unwrap() }.run().unwrap();
+        let once = run(warm_rich());
+        assert_eq!(run(once.clone()), once, "a second balance changes nothing");
+        once.light
+    };
+    let (hazy, clear) = (run(0.0), run(0.05));
+    assert!(hazy.shadows < clear.shadows, "{hazy:?} {clear:?}");
+}
+
 /// Sun or not, white that is blue as shot is the camera's error, and is put right.
 #[test]
 fn a_blue_cast_in_the_sun_gets_warmer() {
