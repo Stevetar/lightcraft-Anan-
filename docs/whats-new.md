@@ -1,5 +1,15 @@
 # What's new in LightCraft
 
+## 2027-01-02
+
+### Balance Photo: black night skies, clean white lamps, calmer skin in the sun
+- A night sky now stays black, and the more of it there is the darker the photo ends; before, it was lifted to grey-blue.
+- Under white lamps photos no longer turn blue: only warm lamplight is cooled.
+- Photos of candles and other flames in the dark stay dark and warm.
+- Close portraits end less bright, so faces keep their shade.
+- In **Warm & Rich Sunlight**, skin is less orange while robes keep their colour. It shows as a Point Color sample you can change.
+- Photos you have already balanced stay as they are until you balance them again.
+
 ## 2026-12-31
 
 ### Warm & Rich: robes in the sun stay orange

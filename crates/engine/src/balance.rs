@@ -1,12 +1,11 @@
 //! Balance Photo (`develop.balance`): gives each photo its own exposure and white balance on top of the look it has,
 //! so a whole job edited with one preset comes out even. A preset carries one job's numbers; the light differs from
 //! frame to frame. Only Exposure and the white balance change; Highlights and Whites come down where there is glare,
-//! and night frames get Shadows, the curve's Shadows and Blacks raised.
+//! and a night sky stays black.
 //!
 //! The rendered picture is what is measured, at thumbnail size: the settings move until its mean brightness, the
-//! colour of its bright near-neutral pixels, its nearly white part and (at night) its darkest tenth are where they
-//! belong. When the face detector is installed, portraits end brighter than other frames, and a dark face raises the
-//! frame further. A photo that is there already is left alone.
+//! colour of its bright near-neutral pixels and its nearly white part are where they belong. When the face detector is
+//! installed, portraits end brighter than other frames, and a dark face raises the frame further. A photo that is there already is left alone.
 //!
 //! In the Warm & Rich look the photo also gets a Point Color sample that gives robes and oranges their full colour. The
 //! look alone keeps them pale, as their colour is also that of skin in warm light. The sample is only as strong as the
@@ -44,13 +43,21 @@ const NEAR_BLACK: f64 = 0.06;
 /// A frame with more near black than this in its unedited look is a night frame. (Black clothes in a day frame stay
 /// below it.)
 const NIGHT: f64 = 0.25;
-/// The darkest tenth of a night frame ends no lower than this: a dark sky keeps some light.
-const NIGHT_P10: f64 = 0.12;
+/// How bright a balanced night frame is with no black in it, how much darker with nothing else, and the least. The sky
+/// stays black, so the more there is of it the darker the frame.
+const NIGHT_MEAN: (f64, f64, f64) = (0.52, 0.5, 0.12);
+/// By the light of lamps a frame whose darkest tenth is below the first of these in its unedited look is a night frame as
+/// well, however little black there is in it; above the second it is not.
+const NIGHT_SKY: (f64, f64) = (0.018, 0.03);
+/// Anywhere but in the sun a frame this dark (mean brightness) was shot to be: flames in the dark. It ends brighter by this much only, and with
+/// nothing white in it it keeps the light as shot. Above the second it is like any other.
+const FLAMES: (f64, f64) = (0.15, 0.2);
+const FLAMES_LIFT: f64 = 0.06;
 /// A frame with less near black than this is a day frame; between the two it is some of each.
 const DAY: f64 = 0.2;
 /// How bright a balanced day frame is with nothing white in it (gold, wood, offerings), and how much brighter one with
 /// `WHITE_FULL` of it white is: white cloth, walls and sky are to look white, not grey.
-const CALM: f64 = 0.61;
+const CALM: f64 = 0.6;
 const WHITE_KEEP: f64 = 0.06;
 const WHITE_FULL: f64 = 0.55;
 /// How bright most scenes are as shot, how much of a scene's difference from that a balanced photo keeps, and the most
@@ -60,7 +67,7 @@ const SCENE_KEEP: f64 = 0.5;
 const SCENE_REACH: (f64, f64) = (-0.08, 0.08);
 /// How much brighter a portrait is than other frames, and how wide a face is (of the frame) in a frame that is none
 /// yet and in one that is.
-const PORTRAIT: f64 = 0.045;
+const PORTRAIT: f64 = 0.01;
 const PORTRAIT_WIDTH: (f64, f64) = (0.08, 0.16);
 /// How bright a face should be, how much of what it lacks moves the whole frame, and the most it may move it by.
 const FACE: f64 = 0.65;
@@ -69,8 +76,6 @@ const FACE_REACH: (f64, f64) = (-0.08, 0.12);
 /// Long edge of the render faces are looked for in, and how wide a face must be (of the frame) to count.
 const FACE_EDGE: usize = 640;
 const FACE_MIN: f32 = 0.04;
-/// The most Shadows, the curve's Shadows and Blacks are raised to for it.
-const NIGHT_LIFT: (f64, f64, f64) = (100.0, 100.0, 60.0);
 /// A pixel lighter than this in the unedited look is glare: nearly white before anything brightens it.
 const GLARE: f64 = 0.8;
 /// The part of the frame that may be.
@@ -110,8 +115,12 @@ const COOLER: f64 = 65.0;
 /// in each, and how much the whites have a say.
 const LAMPS_TO_SUN: (f64, f64) = (5.5, 10.5);
 const COOLER_LAMPS: f64 = 75.0;
-const COOLER_SUN: f64 = 12.0;
+const COOLER_SUN: f64 = 17.0;
 const WHITES_SAY: f64 = 0.25;
+/// Lamps are not all warm. Whites that are clean less than this much cooler (mired) than as shot were lit by white ones,
+/// and each mired short of it takes this many off.
+const WARM_LAMPS: f64 = 60.0;
+const WHITE_LAMPS: f64 = 2.5;
 /// Presets calm orange for skin under lamps. In sun, skin has no orange to spare and robes look faded: there the look for
 /// ceremonies has at least this Orange Saturation, and this much less by the light of lamps.
 const SUN_ORANGE: f64 = 14.0;
@@ -133,8 +142,10 @@ const DEEP_LIGHT: (f64, f64) = (-50.0, -25.0);
 const VEILED: f64 = 0.1;
 const VEILED_FLOATS: (f64, f64) = (0.04, 0.09);
 const VEILED_BLACKS: f64 = -68.0;
-/// How much darker than others a frame in that look ends, but for one with a dark hall: its shade has depth.
-const SUN_DEEPER: f64 = 0.03;
+/// Skin comes out of that look too orange: the Saturation of a Point Color sample that calms it (more, or a range that ends
+/// before robes, parts a face into patches), and the orange Saturation that gives robes back what it takes from them.
+const SUN_SKIN: f64 = -25.0;
+const SUN_ROBES: f64 = -12.0;
 /// In front of a dark hall the exposure takes more of the colour: Shadows there, the least orange Saturation, the most
 /// orange Luminance, and the most red, orange and yellow Hue.
 const DARK_HALL_SHADOWS: f64 = 65.0;
@@ -142,9 +153,9 @@ const DARK_HALL_ORANGE: (f64, f64) = (35.0, -25.0);
 const DARK_HALL_HUES: [f64; 3] = [-15.0, -40.0, -30.0];
 /// How much greener than its whites say a photo in the sun ends: their trace of pink shows on shirts there.
 const SUN_TINT: f64 = -4.0;
-/// Black behind people in the sun is a dark hall, not a night sky: it stays black, the frame ends this much darker than a
-/// night frame, and Highlights and Shadows hold what the sun is on and what it is not.
-const DARK_HALL: f64 = 0.07;
+/// Black behind people in the sun is a dark hall, not a night sky: how bright the frame ends (like `NIGHT_MEAN`), and
+/// Highlights and Shadows hold what the sun is on and what it is not.
+const DARK_HALL: (f64, f64, f64) = (0.61, 0.65, 0.31);
 const DARK_HALL_LIGHT: (f64, f64) = (-100.0, 100.0);
 /// How much (mired) of the light's warmth the whites keep at least.
 const WARMTH: f64 = 2.0;
@@ -278,16 +289,30 @@ impl Measure {
     /// The mean brightness a frame whose unedited look measures this should have. By day the more white there is in it
     /// the brighter, and a scene shot darker than others stays somewhat darker; a frame of mostly dark sky stays darker
     /// than one lit all over. It depends on the unedited look alone, so balancing twice changes nothing.
-    /// (`face`: the width of the largest face in it, as a fraction of the frame.)
-    fn target_mean(&self, face: f64) -> f64 {
+    /// (`face`: the width of the largest face in it, as a fraction of the frame; `light`: as [`light_value`] tells it.)
+    fn target_mean(&self, face: f64, light: Option<f64>) -> f64 {
+        let by = |v: f64, (from, full): (f64, f64)| ((v - from) / (full - from)).clamp(0.0, 1.0);
+        let without = |(most, black, least): (f64, f64, f64)| (most - black * self.black).max(least);
         let portrait = PORTRAIT * ((face - PORTRAIT_WIDTH.0) / (PORTRAIT_WIDTH.1 - PORTRAIT_WIDTH.0)).clamp(0.0, 1.0);
         let day = portrait
             + CALM
             + WHITE_KEEP * (self.neutral / WHITE_FULL).min(1.0)
             + (SCENE_KEEP * (self.mean - SCENE)).clamp(SCENE_REACH.0, SCENE_REACH.1);
-        let night = (0.68 - 0.65 * self.black).clamp(0.38, 0.65);
-        let dark = ((self.black - DAY) / (NIGHT - DAY)).clamp(0.0, 1.0);
-        day + (night - day) * dark
+        let dark = by(self.black, (DAY, NIGHT));
+        if light.is_some_and(|light| light >= LAMPS_TO_SUN.1) {
+            return day + (without(DARK_HALL) - day) * dark;
+        }
+        let sky = by(self.p10, (NIGHT_SKY.1, NIGHT_SKY.0)) * in_lamps(light);
+        let lit = day + (without(NIGHT_MEAN) - day) * dark.max(sky);
+        lit + (lit.min(self.mean + FLAMES_LIFT) - lit) * self.flames(light)
+    }
+
+    /// How much the frame is one of flames in the dark. (Exposed for the flames, it seems lit by more than lamps.)
+    fn flames(&self, light: Option<f64>) -> f64 {
+        match light {
+            Some(light) if light < LAMPS_TO_SUN.1 => ((FLAMES.1 - self.mean) / (FLAMES.1 - FLAMES.0)).clamp(0.0, 1.0),
+            _ => 0.0,
+        }
     }
 
     fn neutral_off(&self) -> bool {
@@ -338,6 +363,11 @@ fn deepen_shade(s: &mut DevelopSettings, dark: f64, veiled: bool) {
 /// Whether Balance Photo added this sample.
 fn is_ours(p: &PointColor) -> bool {
     profiles::is_robe_sample(p) || profiles::is_skin_sample(p)
+}
+
+/// How much of a photo's light is known to be lamps': none where its exposure tells nothing.
+fn in_lamps(light: Option<f64>) -> f64 {
+    light.map_or(0.0, |light| 1.0 - sun_in(light))
 }
 
 /// How much cooler than as shot (mired) a photo taken in light this bright ends.
@@ -488,6 +518,8 @@ impl Input {
             l.highlights = l.highlights.min(SUN_LIGHT[0]);
             [l.shadows, l.whites, l.blacks] = [SUN_LIGHT[1], SUN_LIGHT[2], SUN_LIGHT[3]];
             s.color.vibrance = s.color.vibrance.min(SUN_VIBRANCE);
+            s.mixer.orange.sat = s.mixer.orange.sat.max(SUN_ROBES);
+            s.point_colors.extend(profiles::skin_sample(&s, [0.0, SUN_SKIN, 0.0, 0.0]));
             if self.dark_hall(&base) {
                 s.light.shadows = DARK_HALL_SHADOWS;
                 let m = &mut s.mixer;
@@ -511,7 +543,7 @@ impl Input {
             let before = s.clone();
             self.balance_tone(&mut s, &mut img, &base)?;
             if let Some(wb) = &wb {
-                self.balance_white(&mut s, wb, &mut img)?;
+                self.balance_white(&mut s, wb, &mut img, &base)?;
             }
             if s == before {
                 break;
@@ -563,16 +595,9 @@ impl Input {
     }
 
     /// Moves Exposure to the mean brightness a frame like `base` should have, brighter when the face in it is darker than
-    /// a face should be (a white wall behind doesn't hold it down), then lifts a night sky. `img` is `s` rendered, before and after.
+    /// a face should be (a white wall behind doesn't hold it down). `img` is `s` rendered, before and after.
     fn balance_tone(&mut self, s: &mut DevelopSettings, img: &mut Rgba8, base: &Measure) -> std::result::Result<(), String> {
-        let hall = self.dark_hall(base);
-        let deeper = match hall {
-            true => DARK_HALL,
-            false if profiles::is_sunlight(s) => SUN_DEEPER,
-            false => 0.0,
-        };
-        let target = base.target_mean(self.face.map_or(0.0, |f| f64::from(f[2] - f[0]))) - deeper;
-        let night = base.black > NIGHT && !hall;
+        let target = base.target_mean(self.face.map_or(0.0, |f| f64::from(f[2] - f[0])), self.light);
         let most_blown = if self.face.is_some() { BLOWN_BEHIND } else { BLOWN_MAX };
         // the highest exposure known not to blow too much (or the photo's own), and the lowest known to: a cooler white
         // balance can blow what was fine before it
@@ -600,10 +625,6 @@ impl Input {
                 to = if over - fine > 0.03 { (fine + over) / 2.0 } else { fine };
             }
             s.light.exposure = (to * 100.0).round() / 100.0;
-            // (the ends of the range are judged near the final brightness only)
-            if (to - ev).abs() < 0.25 && night && m.p10 < NIGHT_P10 - TOLERANCE {
-                lift(s, NIGHT_P10 - m.p10);
-            }
             if *s == before {
                 break;
             }
@@ -615,7 +636,7 @@ impl Input {
     /// Moves temperature and tint until the bright neutral pixels have their colour. Which pixels those are is judged
     /// once, under a light set by the one the camera saw: judged under the changing balance, cream walls and skin turn
     /// neutral as the picture cools and pull it further still.
-    fn balance_white(&mut self, photo: &mut DevelopSettings, wb: &Wb, img: &mut Rgba8) -> std::result::Result<(), String> {
+    fn balance_white(&mut self, photo: &mut DevelopSettings, wb: &Wb, img: &mut Rgba8, base: &Measure) -> std::result::Result<(), String> {
         // (and solved from there each time, so the answer doesn't depend on the balance the photo has)
         let mut s = photo.clone();
         let shot_mired = 1e6 / wb.info.as_shot_temp.max(1.0);
@@ -640,7 +661,8 @@ impl Input {
             }
         }
         if white < NEUTRAL_MIN {
-            return self.set_white(photo, wb, (shot_mired + self.light.map_or(COOLER, cooler_in), shot_tint.clamp(LIGHT_TINT.0, LIGHT_TINT.1)), img);
+            let cooler = self.light.map_or(COOLER, cooler_in) * (1.0 - base.flames(self.light));
+            return self.set_white(photo, wb, (shot_mired + cooler, shot_tint.clamp(LIGHT_TINT.0, LIGHT_TINT.1)), img);
         }
         let on = |i: &Rgba8| Measure::with_neutrals(i, |k, _| chosen.get(k).copied().unwrap_or(false));
         // (cooled, a clean white is a little blue: it counts here all the same)
@@ -686,7 +708,10 @@ impl Input {
         let mired = match self.light {
             // (whites that are blue as shot say the camera erred, whatever the light)
             Some(_) if solved < shot_mired => solved - WARMTH,
-            Some(light) => solved + (1.0 - WHITES_SAY) * (shot_mired + cooler_in(light) - solved),
+            Some(light) => {
+                let white_lamps = WHITE_LAMPS * (shot_mired + WARM_LAMPS - solved).max(0.0) * (1.0 - sun_in(light));
+                (solved + (1.0 - WHITES_SAY) * (shot_mired + cooler_in(light) - solved) - white_lamps).max(shot_mired)
+            }
             None if gold => solved,
             None => (solved - WARMTH).min((solved + shot_mired + COOLER) / 2.0),
         };
@@ -701,18 +726,6 @@ impl Input {
             *img = self.render(photo)?;
         }
         Ok(())
-    }
-}
-
-/// Raises Shadows, then the curve's Shadows, then Blacks, for a darkest tenth `short` of where it should be. What is
-/// higher already stays. (Blacks last: it washes out deep colours.)
-fn lift(s: &mut DevelopSettings, short: f64) {
-    let by = (short * 800.0).round().max(5.0);
-    for (v, most) in [(&mut s.light.shadows, NIGHT_LIFT.0), (&mut s.curve.shadows, NIGHT_LIFT.1), (&mut s.light.blacks, NIGHT_LIFT.2)] {
-        if *v < most {
-            *v = (*v + by).min(most);
-            break;
-        }
     }
 }
 

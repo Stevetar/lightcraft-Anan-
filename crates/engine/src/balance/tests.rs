@@ -47,7 +47,7 @@ fn a_dark_frame_gets_brighter_and_keeps_its_look() {
     let after = look(&mut s, id);
     assert!(after.mean > before.mean + 0.1, "{before:?} → {after:?}");
     let d = s.develop_of(id).unwrap();
-    assert_eq!((d.color.vibrance, d.light.shadows, d.light.contrast), (25.0, 0.0, 0.0), "only a night frame's shadows move");
+    assert_eq!((d.color.vibrance, d.light.shadows, d.light.contrast), (25.0, 0.0, 0.0), "nothing else moves");
 }
 
 /// Mostly bright cloud over a dark shore: the mean asks for more light, the clouds have none to spare.
@@ -103,13 +103,42 @@ fn a_blue_shirt_is_not_taken_for_white_cloth() {
     assert!(1e6 / d.wb.temp > 1e6 / 5200.0 + 20.0, "{:?}", d.wb);
 }
 
+/// A night sky is black, not grey: the more of it, the darker the frame ends.
 #[test]
-fn a_night_sky_is_lifted_off_black() {
-    let (mut s, id) = photo(0.4, [1.0; 3], 0.4);
-    let before = look(&mut s, id);
-    balance(&mut s);
-    let (after, d) = (look(&mut s, id), s.develop_of(id).unwrap());
-    assert!(after.p10 > before.p10 && d.light.shadows > 0.0, "{before:?} → {after:?}");
+fn a_night_sky_stays_black() {
+    let [day, dusk, night] = [0.0, 0.3, 0.6].map(|sky| {
+        let (mut s, id) = photo(0.4, [1.0; 3], sky);
+        balance(&mut s);
+        let light = s.develop_of(id).unwrap().light;
+        assert_eq!((light.shadows, light.blacks), (0.0, 0.0), "{sky}");
+        look(&mut s, id)
+    });
+    assert!(day.mean > dusk.mean && dusk.mean > night.mean, "{day:?} {dusk:?} {night:?}");
+    assert!(night.p10 < 0.05, "{night:?}");
+}
+
+/// Candles in the dark are not a badly exposed room: the frame stays dark, and as warm as it was shot. Where the exposure
+/// says it was lit by the sun, or nothing, it is brought up like any other.
+#[test]
+fn flames_in_the_dark_stay_warm_and_dark() {
+    let (mut s, id) = photo(0.02, [1.0, 0.55, 0.2], 0.0);
+    s.execute("develop.set", &json!({"control": "wb.temp", "value": 2850.0})).unwrap();
+    let mut run = |light| {
+        let settings = Input { light, ..Input::new(&mut s, id).unwrap() }.run().unwrap();
+        let img = Input::new(&mut s, id).unwrap().render(&settings).unwrap();
+        (settings.wb.temp, Measure::of(&img).mean)
+    };
+    let (flames, sun, unknown) = (run(Some(8.0)), run(Some(13.0)), run(None));
+    assert!(flames.1 < sun.1 - 0.1 && flames.1 < unknown.1 - 0.1, "{flames:?} {sun:?} {unknown:?}");
+    assert!((flames.0 - 5200.0).abs() < 50.0 && unknown.0 < flames.0, "{flames:?} {unknown:?}");
+}
+
+/// White lamps leave white cloth white as shot: cooling it, as warm lamps need, would turn the whole picture blue.
+#[test]
+fn white_lamps_are_not_cooled() {
+    let (mut s, id) = photo(0.5, [1.0, 1.0, 1.0], 0.0);
+    let settings = Input { light: Some(4.0), ..Input::new(&mut s, id).unwrap() }.run().unwrap();
+    assert!((settings.wb.temp - 5200.0).abs() < 50.0, "{:?}", settings.wb);
 }
 
 #[test]
@@ -356,11 +385,11 @@ fn hands_are_no_robe() {
     assert!(run(&warm_rich(), Some(Vec::new())).point_colors.is_empty());
 }
 
-/// A camera leaves lamps much of their warmth and sun next to none: the same cream cloth ends warmer when the exposure says
+/// A camera leaves warm lamps much of their warmth and sun next to none: the same yellowed cloth ends warmer when the exposure says
 /// it was lit by the sun. The sun also fades robes: there the look for ceremonies gives way to its sunlight one.
 #[test]
 fn a_photo_in_the_sun_keeps_its_warmth_and_gets_the_sunlight_look() {
-    let (mut s, id) = photo(0.5, [1.06, 1.0, 0.9], 0.0);
+    let (mut s, id) = photo(0.5, [1.1, 1.0, 0.84], 0.0);
     let calm = warm_rich();
     let mut run = |look: &DevelopSettings, light| Input { light, ..Input::with(&mut s, id, Arc::new(look.clone())).unwrap() }.run().unwrap();
     let (sun, lamps) = (run(&calm, Some(13.0)), run(&calm, Some(4.0)));
@@ -378,7 +407,7 @@ fn a_dark_hall_behind_people_in_the_sun_stays_black() {
     let (mut s, id) = photo(0.5, [1.0; 3], 0.4);
     let mut run = |look: DevelopSettings, light| Input { light, ..Input::with(&mut s, id, Arc::new(look)).unwrap() }.run().unwrap();
     let (night, hall) = (run(warm_rich(), Some(4.0)), run(warm_rich(), Some(13.0)));
-    assert!(night.light.blacks > hall.light.blacks && hall.light.blacks <= 0.0, "{:?} {:?}", night.light, hall.light);
+    assert!(hall.light.blacks <= 0.0, "{:?}", hall.light);
     assert!(hall.light.highlights < night.light.highlights, "what the sun is on keeps its colour");
     let again = run(hall.clone(), Some(13.0));
     assert_eq!((again.light.blacks, again.light.highlights, again.mixer), (hall.light.blacks, hall.light.highlights, hall.mixer));

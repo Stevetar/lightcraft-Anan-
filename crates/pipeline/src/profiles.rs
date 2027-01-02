@@ -202,7 +202,7 @@ const SKIN: PointColor = PointColor {
 pub fn skin_sample(s: &DevelopSettings, [hue, sat, lum, variance]: [f64; 4]) -> Option<PointColor> {
     let k = (s.profile.amount / 100.0).clamp(0.0, 1.0);
     let sample = PointColor { hue_shift: hue * k, sat_shift: sat * k, lum_shift: lum * k, variance: variance * k, ..SKIN };
-    (s.profile.id == WARM_RICH && k > 0.0).then_some(sample)
+    ((s.profile.id == WARM_RICH || is_sunlight(s)) && k > 0.0).then_some(sample)
 }
 
 /// Whether `p` is a sample of the look's skin. One of the user's own takes the place of the look's: a second one on top
