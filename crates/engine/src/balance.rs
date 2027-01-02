@@ -78,6 +78,8 @@ const FACE_REACH: (f64, f64) = (-0.08, 0.12);
 const FACE_LIT_PULL: f64 = 0.45;
 const FACE_LIT_REACH: (f64, f64) = (-0.2, 0.2);
 const FACE_SUN: f64 = 0.56;
+/// The same for a face that flash has lit more than enough: brightening the frame any further only bleaches what is behind.
+const FACE_FILLED_PULL: f64 = 1.2;
 /// Long edge of the render faces are looked for in, and how wide a face must be (of the frame) to count.
 const FACE_EDGE: usize = 640;
 const FACE_MIN: f32 = 0.04;
@@ -129,6 +131,8 @@ const WHITE_LAMPS: f64 = 3.0;
 /// White light takes the red out of robes: in the look for ceremonies orange has at least this Saturation there, this much
 /// less by warm lamps, and at most this Hue.
 const WHITE_ORANGE: (f64, f64, f64) = (8.0, 28.0, -10.0);
+/// How white the lamps must be for robes to need a sample of their own as well.
+const WHITE_ENOUGH: f64 = 0.15;
 /// Flash by day, when the exposure leaves the light around at least this bright (EV at ISO 100), fills shade with a light
 /// of its own, which the camera gets right: how much cooler (mired) than as shot the photo ends, how much brighter, and the
 /// part of the frame that may end blown, as the sky behind does.
@@ -136,6 +140,8 @@ const FILL_LIGHT: f64 = 8.0;
 const FILL_COOLER: f64 = 10.0;
 const FILL_BRIGHTER: f64 = 0.03;
 const BLOWN_BY_FILL: f64 = 0.45;
+/// At most these Highlights and Whites there, so that what is behind keeps some of its colour.
+const FILL_TONES: (f64, f64) = (-100.0, -45.0);
 /// Presets calm orange for skin under lamps. In sun, skin has no orange to spare and robes look faded: there the look for
 /// ceremonies has at least this Orange Saturation, and this much less by the light of lamps.
 const SUN_ORANGE: f64 = 14.0;
@@ -187,6 +193,8 @@ const FACE_SURE: f32 = 0.7;
 /// of a face where it may: more shows as orange patches, most often on a cheek the sun is on.
 const FACE_COLOUR: f64 = 0.05;
 const FACE_STAIN: f64 = 0.01;
+/// Skin is less colourful than this (brightest minus darkest channel), a robe beside a neck more.
+const NECK_COLOUR: f64 = 0.4;
 /// A robe or an orange has folds or a shaded side this colourful in the plain look, skin hardly any. They must cover this
 /// part of the frame, and this part of what the robe sample changes: else it would only colour hands and arms.
 const ROBE_COLOUR: f64 = 0.65;
@@ -427,14 +435,30 @@ fn stains_face(plain: &Rgba8, robed: &Rgba8, face: [f32; 4]) -> bool {
     stained > FACE_STAIN * all
 }
 
+/// The same for the face and the neck below it, down to the collarbones; a robe there, which is deep already, doesn't count.
+fn stains_neck(plain: &Rgba8, robed: &Rgba8, face: [f32; 4]) -> bool {
+    let of = |img| pixels_within(img, face, 0.1..1.5, -0.1).map(colourful);
+    let (mut all, mut stained) = (0.0, 0.0);
+    for (a, b) in of(plain).zip(of(robed)).filter(|(a, _)| *a < NECK_COLOUR) {
+        all += 1.0;
+        stained += f64::from(u8::from(b - a > FACE_COLOUR));
+    }
+    stained > FACE_STAIN * all
+}
+
 /// The pixels there from `top` of its height down to the mouth, without `side` of its width on either side.
-fn pixels_of_face(img: &Rgba8, [x0, y0, x1, y1]: [f32; 4], top: f32, side: f32) -> impl Iterator<Item = [f64; 3]> {
+fn pixels_of_face(img: &Rgba8, face: [f32; 4], top: f32, side: f32) -> impl Iterator<Item = [f64; 3]> {
+    pixels_within(img, face, top..0.75, side)
+}
+
+/// The pixels in `rows` of a face's height, without `side` of its width on either side.
+fn pixels_within(img: &Rgba8, [x0, y0, x1, y1]: [f32; 4], rows: std::ops::Range<f32>, side: f32) -> impl Iterator<Item = [f64; 3]> {
     let span = |a: f32, b: f32, lo: f32, hi: f32, n: usize| {
         let at = |f: f32| (((a + (b - a) * f) * n as f32).max(0.0) as usize).min(n);
         at(lo)..(at(hi) + 1).min(n)
     };
     let columns = span(x0, x1, side, 1.0 - side, img.width);
-    span(y0, y1, top, 0.75, img.height)
+    span(y0, y1, rows.start, rows.end, img.height)
         .filter_map(move |y| img.data.get(y * img.width + columns.start..y * img.width + columns.end))
         .flatten()
         .map(rgb)
@@ -546,6 +570,11 @@ impl Input {
             (l.highlights, l.shadows) = (l.highlights.min(DARK_HALL_LIGHT.0), l.shadows.max(DARK_HALL_LIGHT.1));
             img = self.render(&s)?;
         }
+        if self.fill {
+            let l = &mut s.light;
+            (l.highlights, l.whites) = (l.highlights.min(FILL_TONES.0), l.whites.min(FILL_TONES.1));
+            img = self.render(&s)?;
+        }
         let sun = self.light.map_or(0.0, sun_in);
         if sun >= 1.0 && profiles::use_sunlight(&mut s) {
             // (set, not capped: the shade pulled down by an earlier balance is measured afresh)
@@ -594,7 +623,11 @@ impl Input {
             deepen_shade(&mut s, Measure::of(&img).p1, base.black > VEILED);
         }
         // (the sunlight look has none: its oranges have their colour)
+        let faces = self.faces.clone();
         self.colour_robes(&mut s)?;
+        if let (true, Some(_), Some(faces)) = (self.white_light > WHITE_ENOUGH, self.light, faces) {
+            self.deepen_robes(&mut s, &faces)?;
+        }
         Ok(s)
     }
 
@@ -635,6 +668,25 @@ impl Input {
         Ok(())
     }
 
+    /// Adds the strongest of the look's samples for robes under white lamps that leaves every face and neck as it is.
+    fn deepen_robes(&mut self, s: &mut DevelopSettings, faces: &[[f32; 4]]) -> std::result::Result<(), String> {
+        let samples = profiles::lamp_robe_samples(s);
+        if samples.is_empty() {
+            return Ok(());
+        }
+        let plain = self.render_at(s, FACE_EDGE)?;
+        for sample in samples {
+            let mut with = s.clone();
+            with.point_colors.push(sample);
+            let robed = self.render_at(&with, FACE_EDGE)?;
+            if !faces.iter().any(|f| stains_neck(&plain, &robed, *f)) {
+                *s = with;
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// Moves Exposure to the mean brightness a frame like `base` should have, brighter when the face in it is darker than
     /// a face should be (a white wall behind doesn't hold it down). `img` is `s` rendered, before and after.
     fn balance_tone(&mut self, s: &mut DevelopSettings, img: &mut Rgba8, base: &Measure) -> std::result::Result<(), String> {
@@ -657,7 +709,10 @@ impl Input {
             let before = s.clone();
             let ev = s.light.exposure;
             let face = self.face.and_then(|f| face_brightness(img, f));
-            let target = target + face.map_or(0.0, |f| pull * (face_light - f).clamp(reach.0, reach.1));
+            let target = target + face.map_or(0.0, |f| {
+                let pull = if self.fill && f > face_light { FACE_FILLED_PULL } else { pull };
+                pull * (face_light - f).clamp(reach.0, reach.1)
+            });
             if m.blown <= most_blown {
                 fine = fine.max(ev);
             } else if ev > fine {

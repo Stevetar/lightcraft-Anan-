@@ -12,6 +12,8 @@
   left dark. Flash in the dark is balanced as before.
 - In the sun, how bright a face is counts for more: pale faces keep their shade and dark frames are opened up.
 - In **Warm & Rich**, robes under white lamps and by flash are a deeper red-orange. You can see and change it in the Color Mixer.
+- Robes under white lamps also get their depth back from a Point Color sample, as strong as the faces and necks found allow.
+- Flash by day: what is behind people keeps more of its colour, and a face that is bright enough no longer brightens the photo further.
 - Photos you have already balanced stay as they are until you balance them again.
 
 ## 2026-12-31

@@ -86,10 +86,45 @@ pub fn wide_robe_sample(p: PointColor) -> PointColor {
     PointColor { lum: 0.76, lum_range: 100.0, sat_shift: p.sat_shift * 50.0 / 35.0, ..p }
 }
 
-/// Whether `p` is one of [`robe_samples`] or a [`wide_robe_sample`].
-pub fn is_robe_sample(p: &PointColor) -> bool {
-    (p.chroma, p.hue, p.hue_range) == (ROBE.chroma, ROBE.hue, ROBE.hue_range)
+/// Point Color samples that give robes under white lamps, which take their colour away, the depth they have in daylight.
+/// The strongest first; none where [`robe_samples`] has none. The last starts beyond the colour of any skin; the others
+/// can take hold of a neck in shade, so whoever adds one has to see that it stays as it is.
+pub fn lamp_robe_samples(s: &DevelopSettings) -> Vec<PointColor> {
+    let k = (s.profile.amount / 100.0).clamp(0.0, 1.0);
+    if robe_samples(s).is_empty() {
+        return Vec::new();
+    }
+    [(0.17, 60.0), (0.17, 30.0), (0.19, 40.0)]
+        .map(|(chroma, sat_range)| PointColor {
+            chroma,
+            sat_range,
+            hue_shift: LAMP_ROBE.hue_shift * k,
+            sat_shift: LAMP_ROBE.sat_shift * k,
+            lum_shift: LAMP_ROBE.lum_shift * k,
+            ..LAMP_ROBE
+        })
+        .into()
 }
+
+/// Whether `p` is one of [`robe_samples`] or [`lamp_robe_samples`], or a [`wide_robe_sample`].
+pub fn is_robe_sample(p: &PointColor) -> bool {
+    (p.chroma, p.hue, p.hue_range) == (ROBE.chroma, ROBE.hue, ROBE.hue_range) || (p.hue, p.hue_range) == (LAMP_ROBE.hue, LAMP_ROBE.hue_range)
+}
+
+/// A robe under white lamps: duller and darker than one in the sun.
+const LAMP_ROBE: PointColor = PointColor {
+    lum: 0.6,
+    chroma: 0.17,
+    hue: 52.0,
+    hue_shift: 8.0,
+    sat_shift: 45.0,
+    lum_shift: 17.0,
+    variance: 0.0,
+    range: 50.0,
+    hue_range: 45.0,
+    sat_range: 60.0,
+    lum_range: 100.0,
+};
 
 /// Saffron in the light, as it comes out of the camera. Centred on anything darker it takes hold of skin in shade, where
 /// each grain of noise or stubble under a jaw then turns orange or not.
@@ -346,6 +381,18 @@ mod tests {
         let (before, after) = (lit(vec![]), lit(robe_samples(&look)[..1].to_vec()));
         assert!(after.1 > before.1 * 1.2, "{before:?} → {after:?}");
         assert!(robe_samples(&DevelopSettings::default()).is_empty(), "other looks have none");
+    }
+
+    /// A robe under white lamps is dull: its samples deepen it, and the last of them leaves skin alone.
+    #[test]
+    fn lamp_robe_samples_deepen_a_dull_robe_and_spare_skin() {
+        let look = DevelopSettings { profile: lightcraft_develop::Profile { id: WARM_RICH.into(), ..Default::default() }, ..Default::default() };
+        let samples = lamp_robe_samples(&look);
+        let gain = |c, p: &PointColor| patch_of(c, &DevelopSettings { point_colors: vec![*p], ..look.clone() }).1 - patch_of(c, &look).1;
+        let (robe, skin) = ([0.3, 0.09, 0.03], [0.4, 0.27, 0.2]);
+        assert!(samples.iter().all(|p| is_robe_sample(p) && gain(robe, p) > 3.0));
+        assert!(samples.last().is_some_and(|p| gain(skin, p).abs() < 1.0));
+        assert!(lamp_robe_samples(&DevelopSettings::default()).is_empty(), "other looks have none");
     }
 
     /// The skin under a jaw is as deep as a pale robe. Were it in the robe samples' range, noise and stubble there would

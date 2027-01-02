@@ -378,6 +378,40 @@ fn robes_get_their_colour_where_faces_allow_it() {
     assert_eq!(run(&alone, Some(Vec::new())).point_colors, alone.point_colors);
 }
 
+/// White lamps take the colour out of robes: there they get it back by a sample of their own, and a second
+/// balance adds no more.
+#[test]
+fn robes_by_white_lamps_get_their_depth() {
+    let (mut s, id) = photo(0.5, [1.0; 3], 0.0);
+    let mut img = lightcraft_raster::Rgb32f::new(96, 64);
+    for (i, p) in img.data.iter_mut().enumerate() {
+        *p = match i % 96 {
+            0..32 => [0.3, 0.09, 0.03],
+            _ => [0.6; 3],
+        };
+    }
+    s.media.insert_with_info(id, SourceLevel::Thumb, Arc::new(img), s.source_info(id));
+    let mut run = |look: &DevelopSettings| {
+        let input = Input { light: Some(4.0), faces: Some(vec![]), face: Some([0.4, 0.2, 0.6, 0.5]), ..Input::with(&mut s, id, Arc::new(look.clone())).unwrap() };
+        input.run().unwrap()
+    };
+    let lamps = run(&warm_rich());
+    assert!(lamps.point_colors.last().is_some_and(|p| p.sat_shift > 0.0), "{:?}", lamps.point_colors);
+    assert_eq!(run(&lamps).point_colors, lamps.point_colors, "a second balance changes nothing");
+}
+
+/// Orange on the neck below a face is a stain; a robe there that gets deeper is not.
+#[test]
+fn orange_on_a_neck_is_a_stain_and_a_robe_is_not() {
+    let img = |below: [u8; 4]| {
+        let data = (0..1600).map(|i| if i / 40 >= 22 { below } else { [220, 170, 140, 255] }).collect();
+        Rgba8 { width: 40, height: 40, data }
+    };
+    let face = [0.3, 0.1, 0.7, 0.5];
+    assert!(stains_neck(&img([200, 150, 120, 255]), &img([220, 130, 60, 255]), face));
+    assert!(!stains_neck(&img([220, 110, 40, 255]), &img([240, 90, 10, 255]), face));
+}
+
 /// Hands in warm light have the colour of a bright robe, but nothing as deep as its folds goes with them.
 #[test]
 fn hands_are_no_robe() {
