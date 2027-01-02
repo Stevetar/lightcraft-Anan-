@@ -417,7 +417,7 @@ fn a_dark_hall_behind_people_in_the_sun_stays_black() {
 /// has real black keeps its own.
 #[test]
 fn shade_that_floats_in_the_sun_is_pulled_down() {
-    let mut run = |dark: f32| {
+    let run = |dark: f32| {
         let (mut s, id) = photo(0.5, [1.0; 3], dark);
         let mut run = |look: DevelopSettings| Input { light: Some(13.0), ..Input::with(&mut s, id, Arc::new(look)).unwrap() }.run().unwrap();
         let once = run(warm_rich());
@@ -434,6 +434,30 @@ fn a_blue_cast_in_the_sun_gets_warmer() {
     let (mut s, id) = photo(0.7, [0.9, 1.0, 1.12], 0.0);
     let settings = Input { light: Some(13.0), ..Input::new(&mut s, id).unwrap() }.run().unwrap();
     assert!(settings.wb.temp > 5200.0, "{:?}", settings.wb);
+}
+
+/// Flash by day lights the people before a bright sky: the photo keeps the light the camera saw, and the sky may blow.
+#[test]
+fn flash_by_day_keeps_its_light_and_lets_the_sky_go() {
+    let (mut s, id) = photo(0.15, [1.0, 0.96, 0.88], 0.8);
+    let mut run = |fill| Input { fill, white_light: f64::from(u8::from(fill)), light: None, ..Input::new(&mut s, id).unwrap() }.run().unwrap();
+    let (flash, unknown) = (run(true), run(false));
+    assert!(flash.wb.temp > unknown.wb.temp, "{:?} {:?}", flash.wb, unknown.wb);
+    assert!(flash.light.exposure > unknown.light.exposure, "{:?} {:?}", flash.light, unknown.light);
+}
+
+/// White lamps take the red out of robes, warm ones don't; a second balance adds no more.
+#[test]
+fn orange_is_redder_by_white_lamps() {
+    let run = |cast| {
+        let (mut s, id) = photo(0.5, cast, 0.0);
+        let mut run = |look: DevelopSettings| Input { light: Some(4.0), ..Input::with(&mut s, id, Arc::new(look)).unwrap() }.run().unwrap();
+        let once = run(warm_rich());
+        assert_eq!(run(once.clone()).mixer, once.mixer, "a second balance changes nothing");
+        once.mixer.orange
+    };
+    let (white, warm) = (run([1.0; 3]), run([1.0, 0.9, 0.75]));
+    assert!(white.hue < warm.hue && white.sat > warm.sat, "{white:?} {warm:?}");
 }
 
 /// A flash is a light of its own: the exposure then says nothing about the scene's.

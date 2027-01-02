@@ -73,6 +73,11 @@ const PORTRAIT_WIDTH: (f64, f64) = (0.08, 0.16);
 const FACE: f64 = 0.65;
 const FACE_PULL: f64 = 0.15;
 const FACE_REACH: (f64, f64) = (-0.08, 0.12);
+/// Flash and sun fall on the face itself: there it says more about the exposure than the frame does. How much of what it
+/// lacks moves the frame, the most it may, and how bright a face in the sun should be: it keeps its shade.
+const FACE_LIT_PULL: f64 = 0.45;
+const FACE_LIT_REACH: (f64, f64) = (-0.2, 0.2);
+const FACE_SUN: f64 = 0.56;
 /// Long edge of the render faces are looked for in, and how wide a face must be (of the frame) to count.
 const FACE_EDGE: usize = 640;
 const FACE_MIN: f32 = 0.04;
@@ -120,7 +125,17 @@ const WHITES_SAY: f64 = 0.25;
 /// Lamps are not all warm. Whites that are clean less than this much cooler (mired) than as shot were lit by white ones,
 /// and each mired short of it takes this many off.
 const WARM_LAMPS: f64 = 60.0;
-const WHITE_LAMPS: f64 = 2.5;
+const WHITE_LAMPS: f64 = 3.0;
+/// White light takes the red out of robes: in the look for ceremonies orange has at least this Saturation there, this much
+/// less by warm lamps, and at most this Hue.
+const WHITE_ORANGE: (f64, f64, f64) = (8.0, 28.0, -10.0);
+/// Flash by day, when the exposure leaves the light around at least this bright (EV at ISO 100), fills shade with a light
+/// of its own, which the camera gets right: how much cooler (mired) than as shot the photo ends, how much brighter, and the
+/// part of the frame that may end blown, as the sky behind does.
+const FILL_LIGHT: f64 = 8.0;
+const FILL_COOLER: f64 = 10.0;
+const FILL_BRIGHTER: f64 = 0.03;
+const BLOWN_BY_FILL: f64 = 0.45;
 /// Presets calm orange for skin under lamps. In sun, skin has no orange to spare and robes look faded: there the look for
 /// ceremonies has at least this Orange Saturation, and this much less by the light of lamps.
 const SUN_ORANGE: f64 = 14.0;
@@ -288,18 +303,22 @@ impl Measure {
 
     /// The mean brightness a frame whose unedited look measures this should have. By day the more white there is in it
     /// the brighter, and a scene shot darker than others stays somewhat darker; a frame of mostly dark sky stays darker
-    /// than one lit all over. It depends on the unedited look alone, so balancing twice changes nothing.
+    /// than one lit all over, but by flash or in the sun neither counts. It depends on the unedited look alone, so balancing twice changes nothing.
     /// (`face`: the width of the largest face in it, as a fraction of the frame; `light`: as [`light_value`] tells it.)
-    fn target_mean(&self, face: f64, light: Option<f64>) -> f64 {
+    fn target_mean(&self, face: f64, light: Option<f64>, fill: bool) -> f64 {
+        let sun = in_full_sun(light);
         let by = |v: f64, (from, full): (f64, f64)| ((v - from) / (full - from)).clamp(0.0, 1.0);
         let without = |(most, black, least): (f64, f64, f64)| (most - black * self.black).max(least);
         let portrait = PORTRAIT * ((face - PORTRAIT_WIDTH.0) / (PORTRAIT_WIDTH.1 - PORTRAIT_WIDTH.0)).clamp(0.0, 1.0);
         let day = portrait
             + CALM
-            + WHITE_KEEP * (self.neutral / WHITE_FULL).min(1.0)
-            + (SCENE_KEEP * (self.mean - SCENE)).clamp(SCENE_REACH.0, SCENE_REACH.1);
+            + WHITE_KEEP * (self.neutral / WHITE_FULL).min(1.0);
+        if fill {
+            return day + FILL_BRIGHTER;
+        }
+        let day = day + (SCENE_KEEP * (self.mean - SCENE)).clamp(if sun { 0.0 } else { SCENE_REACH.0 }, SCENE_REACH.1);
         let dark = by(self.black, (DAY, NIGHT));
-        if light.is_some_and(|light| light >= LAMPS_TO_SUN.1) {
+        if sun {
             return day + (without(DARK_HALL) - day) * dark;
         }
         let sky = by(self.p10, (NIGHT_SKY.1, NIGHT_SKY.0)) * in_lamps(light);
@@ -333,14 +352,23 @@ pub struct Input {
     detector: Option<Arc<Detector>>,
     /// The largest face, as fractions of the picture.
     face: Option<[f32; 4]>,
+    /// Whether it was taken with flash by day.
+    fill: bool,
+    /// How white the lamps or flash that lit it are, as far as its whites have told.
+    white_light: f64,
     /// The faces it is sure of, when it looked.
     faces: Option<Vec<[f32; 4]>>,
 }
 
 /// How bright the light was (EV at ISO 100) that `meta`'s exposure was right for. Unknown with flash, which is a light of its own.
 fn light_value(meta: &lightcraft_catalog::Meta) -> Option<f64> {
+    light_around(meta).filter(|_| meta.flash != Some(true))
+}
+
+/// The same with flash or without: what the exposure leaves for the light around.
+fn light_around(meta: &lightcraft_catalog::Meta) -> Option<f64> {
     let (n, t, iso) = (f64::from(meta.aperture?), meta.shutter_seconds()?, f64::from(meta.iso?));
-    Some((n * n / t * 100.0 / iso).log2()).filter(|v| v.is_finite() && meta.flash != Some(true))
+    Some((n * n / t * 100.0 / iso).log2()).filter(|v| v.is_finite())
 }
 
 /// How much of light this bright (EV at ISO 100) is sun: from 0, lamps, to 1.
@@ -363,6 +391,11 @@ fn deepen_shade(s: &mut DevelopSettings, dark: f64, veiled: bool) {
 /// Whether Balance Photo added this sample.
 fn is_ours(p: &PointColor) -> bool {
     profiles::is_robe_sample(p) || profiles::is_skin_sample(p)
+}
+
+/// Whether the exposure says it was taken in full sun.
+fn in_full_sun(light: Option<f64>) -> bool {
+    light.is_some_and(|light| light >= LAMPS_TO_SUN.1)
 }
 
 /// How much of a photo's light is known to be lamps': none where its exposure tells nothing.
@@ -455,7 +488,9 @@ impl Input {
         let mut job = s.variant_job(id, &settings, EDGE)?;
         job.cache = None;
         let light = light_value(&photo.meta);
-        Some(Input { id, unedited: s.before_settings(&photo), settings, job, light, detector: detector(s).ok(), face: None, faces: None })
+        let fill = photo.meta.flash == Some(true) && light_around(&photo.meta).is_some_and(|light| light >= FILL_LIGHT);
+        let white_light = f64::from(u8::from(fill));
+        Some(Input { id, unedited: s.before_settings(&photo), settings, job, light, fill, white_light, detector: detector(s).ok(), face: None, faces: None })
     }
 
     /// Renders `s` with its long edge `edge`.
@@ -545,6 +580,12 @@ impl Input {
             if let Some(wb) = &wb {
                 self.balance_white(&mut s, wb, &mut img, &base)?;
             }
+            if self.white_light > 0.0 && !profiles::robe_samples(&s).is_empty() {
+                let (orange, (sat, less, hue)) = (&mut s.mixer.orange, WHITE_ORANGE);
+                orange.sat = orange.sat.max((sat - less * (1.0 - self.white_light)).round());
+                orange.hue = orange.hue.min((hue * self.white_light).round());
+                img = self.render(&s)?;
+            }
             if s == before {
                 break;
             }
@@ -559,7 +600,7 @@ impl Input {
 
     /// Whether the frame's black is that of a hall behind people in the sun.
     fn dark_hall(&self, base: &Measure) -> bool {
-        base.black > NIGHT && self.light.is_some_and(|light| light >= LAMPS_TO_SUN.1)
+        base.black > NIGHT && in_full_sun(self.light)
     }
 
     /// Adds the strongest of the look's robe samples that leaves every face as it is, when there are robes to colour.
@@ -597,8 +638,17 @@ impl Input {
     /// Moves Exposure to the mean brightness a frame like `base` should have, brighter when the face in it is darker than
     /// a face should be (a white wall behind doesn't hold it down). `img` is `s` rendered, before and after.
     fn balance_tone(&mut self, s: &mut DevelopSettings, img: &mut Rgba8, base: &Measure) -> std::result::Result<(), String> {
-        let target = base.target_mean(self.face.map_or(0.0, |f| f64::from(f[2] - f[0])), self.light);
-        let most_blown = if self.face.is_some() { BLOWN_BEHIND } else { BLOWN_MAX };
+        let target = base.target_mean(self.face.map_or(0.0, |f| f64::from(f[2] - f[0])), self.light, self.fill);
+        let most_blown = match self.face {
+            _ if self.fill => BLOWN_BY_FILL,
+            Some(_) => BLOWN_BEHIND,
+            None => BLOWN_MAX,
+        };
+        let (face_light, pull, reach) = match in_full_sun(self.light) {
+            true => (FACE_SUN, FACE_LIT_PULL, FACE_LIT_REACH),
+            false if self.fill => (FACE, FACE_LIT_PULL, FACE_LIT_REACH),
+            false => (FACE, FACE_PULL, FACE_REACH),
+        };
         // the highest exposure known not to blow too much (or the photo's own), and the lowest known to: a cooler white
         // balance can blow what was fine before it
         let (mut fine, mut over) = (s.light.exposure.min(self.settings.light.exposure), f64::INFINITY);
@@ -607,7 +657,7 @@ impl Input {
             let before = s.clone();
             let ev = s.light.exposure;
             let face = self.face.and_then(|f| face_brightness(img, f));
-            let target = target + face.map_or(0.0, |f| FACE_PULL * (FACE - f).clamp(FACE_REACH.0, FACE_REACH.1));
+            let target = target + face.map_or(0.0, |f| pull * (face_light - f).clamp(reach.0, reach.1));
             if m.blown <= most_blown {
                 fine = fine.max(ev);
             } else if ev > fine {
@@ -661,7 +711,7 @@ impl Input {
             }
         }
         if white < NEUTRAL_MIN {
-            let cooler = self.light.map_or(COOLER, cooler_in) * (1.0 - base.flames(self.light));
+            let cooler = self.light.map_or(if self.fill { FILL_COOLER } else { COOLER }, cooler_in) * (1.0 - base.flames(self.light));
             return self.set_white(photo, wb, (shot_mired + cooler, shot_tint.clamp(LIGHT_TINT.0, LIGHT_TINT.1)), img);
         }
         let on = |i: &Rgba8| Measure::with_neutrals(i, |k, _| chosen.get(k).copied().unwrap_or(false));
@@ -709,9 +759,12 @@ impl Input {
             // (whites that are blue as shot say the camera erred, whatever the light)
             Some(_) if solved < shot_mired => solved - WARMTH,
             Some(light) => {
-                let white_lamps = WHITE_LAMPS * (shot_mired + WARM_LAMPS - solved).max(0.0) * (1.0 - sun_in(light));
+                let short = (shot_mired + WARM_LAMPS - solved).max(0.0) * (1.0 - sun_in(light));
+                self.white_light = (short / WARM_LAMPS).min(1.0);
+                let white_lamps = WHITE_LAMPS * short;
                 (solved + (1.0 - WHITES_SAY) * (shot_mired + cooler_in(light) - solved) - white_lamps).max(shot_mired)
             }
+            None if self.fill => shot_mired + FILL_COOLER,
             None if gold => solved,
             None => (solved - WARMTH).min((solved + shot_mired + COOLER) / 2.0),
         };

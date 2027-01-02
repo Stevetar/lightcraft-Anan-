@@ -8,6 +8,10 @@
 - Photos of candles and other flames in the dark stay dark and warm.
 - Close portraits end less bright, so faces keep their shade.
 - In **Warm & Rich Sunlight**, skin is less orange while robes keep their colour. It shows as a Point Color sample you can change.
+- Photos taken with flash by day keep the camera's own white balance instead of turning blue, and people before a bright sky are no longer
+  left dark. Flash in the dark is balanced as before.
+- In the sun, how bright a face is counts for more: pale faces keep their shade and dark frames are opened up.
+- In **Warm & Rich**, robes under white lamps and by flash are a deeper red-orange. You can see and change it in the Color Mixer.
 - Photos you have already balanced stay as they are until you balance them again.
 
 ## 2026-12-31
