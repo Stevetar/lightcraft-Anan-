@@ -245,7 +245,15 @@ fn load_bytes_now(
         let camera_color = (scale.own_matrix && !t.matrix_is_fallback && (camera_look.is_none() || raw.format == lightcraft_raw::RawFormat::Dng))
             .then(|| {
                 let tags = lightcraft_raw::ColorData { profile: Default::default(), ..raw.color.clone() };
-                Arc::new(lightcraft_pipeline::CameraColor { tags, developed_for: xy })
+                // (only for a profile picked by hand: photos edited before keep their look)
+                let channel_tone = dcp.is_some();
+                // (what `rebuild_highlights` brings a fully clipped pixel to, after `apply`'s gain)
+                let blown_white = if channel_tone {
+                    HIGHLIGHT_CLIP * t.wb.iter().copied().fold(1.0, f32::max) * 2f32.powf(t.baseline_exposure as f32)
+                } else {
+                    0.0
+                };
+                Arc::new(lightcraft_pipeline::CameraColor { tags, developed_for: xy, blown_white, channel_tone })
             });
         let camera_tone = camera_tone_of(
             dcp.is_some(),

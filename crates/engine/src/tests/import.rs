@@ -1485,6 +1485,8 @@ fn smart_previews_keep_the_decoder_facts_offline_edits_need() {
         [0.02 + t * 1.2, 0.02 + t * 0.6, 0.02 + t * 0.25]
     });
     let camera_color = lightcraft_pipeline::CameraColor {
+        blown_white: 0.0,
+        channel_tone: false,
         tags: lightcraft_raw::ColorData {
             illuminant: [21, 17],
             color_matrix: [Some(lightcraft_color::Mat3([[0.9, 0.2, -0.15], [-0.3, 1.25, 0.08], [0.02, -0.12, 0.85]])), None],

@@ -758,7 +758,8 @@ fn camera_color(temp: f64, tint: f64) -> std::sync::Arc<crate::CameraColor> {
         ],
         ..Default::default()
     };
-    std::sync::Arc::new(crate::CameraColor { tags, developed_for: lightcraft_color::cct::temp_tint_to_xy(temp, tint) })
+    let developed_for = lightcraft_color::cct::temp_tint_to_xy(temp, tint);
+    std::sync::Arc::new(crate::CameraColor { blown_white: 2.0, channel_tone: false, tags, developed_for })
 }
 
 /// Camera-space white balance: a raw source with its colour model is re-developed for the chosen
@@ -794,6 +795,42 @@ fn custom_white_balance_redevelops_in_camera_space() {
     // the as-shot white needs nothing
     s.wb.mode = WbMode::AsShot;
     assert!(wb_matrix_for(&info, &s).is_none());
+}
+
+/// A highlight blown on the sensor came out cream once the white balance was warmed from the as-shot white: the
+/// sensor recorded no colour there, so it stays white, while a light grey still takes the new white balance.
+#[test]
+fn a_blown_highlight_stays_white_under_a_new_white_balance() {
+    let info = SourceInfo { raw: true, as_shot_temp: 3700.0, as_shot_tint: 0.0, camera_color: Some(camera_color(3700.0, 0.0)), ..Default::default() };
+    let mut s = DevelopSettings::default();
+    (s.wb.mode, s.wb.temp) = (lightcraft_develop::WbMode::Custom, 4550.0);
+    let mut img = Rgb32f::filled(2, 1, [2.0; 3]);
+    img.data[1] = [0.9; 3];
+    crate::local::white_balance(&mut img, &info, &s);
+    let spread = |c: [f32; 3]| c.iter().copied().fold(0.0, f32::max) / c.iter().copied().fold(f32::MAX, f32::min);
+    assert!(spread(img.data[0]) < 1.001, "blown: {:?}", img.data[0]);
+    assert!(spread(img.data[1]) > 1.1, "light grey: {:?}", img.data[1]);
+}
+
+/// A monk's robe under a camera profile turned pale pink once Exposure took its red past white, because the profile's
+/// curve was led by luminance. Led by the channels it stays orange, and a grey comes out the same.
+#[test]
+fn a_bright_orange_keeps_its_colour_under_a_camera_profile() {
+    let shot = |channel_tone: bool, c: [f32; 3]| {
+        let cc = crate::CameraColor { channel_tone, ..(*camera_color(5000.0, 0.0)).clone() };
+        let info = SourceInfo { raw: true, as_shot_temp: 5000.0, camera_color: Some(std::sync::Arc::new(cc)), ..Default::default() };
+        let mut s = DevelopSettings::default();
+        s.light.exposure = 1.0;
+        let out = crate::render(&Rgb32f::filled(8, 8, c), &info, &s, &crate::RenderRequest::fit(8, 8)).image;
+        out.data[0]
+    };
+    let pale = |p: [u8; 4]| f32::from(p[2].min(p[1])) / f32::from(p[0].max(1));
+    let robe = [0.55, 0.2, 0.03];
+    let (by_luminance, by_channel) = (shot(false, robe), shot(true, robe));
+    assert!(pale(by_channel) < 0.8 * pale(by_luminance), "{by_luminance:?} -> {by_channel:?}");
+    assert!(by_channel[1] > by_channel[2], "orange, not pink: {by_channel:?}");
+    let (a, b) = (shot(false, [0.2; 3]), shot(true, [0.2; 3]));
+    assert!(a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 1), "grey: {a:?} -> {b:?}");
 }
 
 #[test]

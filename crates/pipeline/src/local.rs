@@ -28,8 +28,31 @@ pub fn white_balance(img: &mut Rgb32f, info: &SourceInfo, s: &DevelopSettings) {
     wb_gain(img, info, s, 1.0);
 }
 
+/// Where a pixel starts to count as blown, as a share of [`crate::CameraColor::blown_white`]: above what an unclipped
+/// neutral can reach (the largest white-balance multiplier is 1.7 or more on common sensors).
+const BLOWN_FROM: f32 = 0.65;
+
+/// `balanced` (`shot` after a new white balance), brought to white as far as `shot` was blown on the sensor: `level` is
+/// where a fully blown highlight sits on every channel, 0 when it isn't known. `wb_k` in `map.wgsl` does the same.
+pub fn keep_blown_white(shot: [f32; 3], balanced: [f32; 3], level: f32) -> [f32; 3] {
+    let low = shot[0].min(shot[1]).min(shot[2]);
+    if level <= 0.0 || low <= BLOWN_FROM * level {
+        return balanced;
+    }
+    let t = ((low / level - BLOWN_FROM) / (0.98 - BLOWN_FROM)).min(1.0);
+    let t = t * t * (3.0 - 2.0 * t);
+    let white = balanced[0].max(balanced[1]).max(balanced[2]);
+    balanced.map(|v| v + (white - v) * t)
+}
+
+/// [`keep_blown_white`]'s level for a source.
+pub fn blown_white_of(info: &SourceInfo) -> f32 {
+    info.camera_color.as_deref().filter(|_| info.raw && !info.relative_wb).map_or(0.0, |c| c.blown_white)
+}
+
 fn wb_gain(img: &mut Rgb32f, info: &SourceInfo, s: &DevelopSettings, gain: f32) {
     let m = wb_matrix_for(info, s);
+    let blown = blown_white_of(info);
     let w = img.width;
     crate::for_rows(&mut img.data, w, |_, row| {
         for p in row.iter_mut() {
@@ -40,6 +63,7 @@ fn wb_gain(img: &mut Rgb32f, info: &SourceInfo, s: &DevelopSettings, gain: f32) 
                     m[1][0] * c[0] + m[1][1] * c[1] + m[1][2] * c[2],
                     m[2][0] * c[0] + m[2][1] * c[1] + m[2][2] * c[2],
                 ];
+                c = keep_blown_white(*p, c, blown);
             }
             *p = [(c[0] * gain).max(0.0), (c[1] * gain).max(0.0), (c[2] * gain).max(0.0)];
         }

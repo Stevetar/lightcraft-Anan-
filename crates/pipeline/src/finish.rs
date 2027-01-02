@@ -272,12 +272,15 @@ impl FinishParams {
         let grain = if effects && finite_frame { GrainModel::new(s, px_per_long, draft) } else { None };
         let calibration = s.section_enabled("calibration");
         let peak = s.hdr.peak();
+        // (a camera profile's curve is one for the channels, see `CameraColor::channel_tone`)
+        let by_channel = if info.raw && info.camera_color.as_deref().is_some_and(|c| c.channel_tone) { 1.0 } else { 0.0 };
+        let sun_tone = crate::profiles::sun_tone(s).max(by_channel);
         FinishParams {
             peak,
-            warm_roll: crate::profiles::warm_roll(s),
+            warm_roll: crate::profiles::warm_roll(s).max(by_channel),
             // (no photo had the sunlight look before V15)
-            warm_even: if s.process.process() >= Process::V15 || crate::profiles::sun_tone(s) > 0.0 { 1.0 } else { 0.0 },
-            sun_tone: crate::profiles::sun_tone(s),
+            warm_even: if s.process.process() >= Process::V15 || sun_tone > 0.0 { 1.0 } else { 0.0 },
+            sun_tone,
             calib: if calibration { crate::colorops::calibration_matrix(&s.calibration) } else { None },
             shadow_tint: if calibration { (s.calibration.shadows_tint / 100.0) as f32 } else { 0.0 },
             tone: base_tone(s, info, peak),

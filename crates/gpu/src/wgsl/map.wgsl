@@ -154,6 +154,15 @@ fn wb_k(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) nw
             pf(5u) * c.x + pf(6u) * c.y + pf(7u) * c.z,
             pf(8u) * c.x + pf(9u) * c.y + pf(10u) * c.z,
         );
+        // `local::keep_blown_white`
+        let shot = rgb_a(i);
+        let level = pf(11u);
+        let low = min(min(shot.x, shot.y), shot.z);
+        if (level > 0.0 && low > 0.65 * level) {
+            let k = min((low / level - 0.65) / (0.98 - 0.65), 1.0);
+            let t = k * k * (3.0 - 2.0 * k);
+            c = c + (vec3<f32>(max(max(c.x, c.y), c.z)) - c) * t;
+        }
     }
     put_rgb(i, max(c * 1.0, vec3<f32>(0.0)));
 }

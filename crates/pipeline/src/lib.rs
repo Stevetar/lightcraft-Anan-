@@ -77,6 +77,14 @@ pub struct CameraColor {
     pub tags: lightcraft_raw::ColorData,
     /// The white the source pixels were developed for.
     pub developed_for: lightcraft_color::Xy,
+    /// The level every channel of a highlight blown on the sensor comes out at (0 = not known). Its colour was never
+    /// recorded, so it stays white under any white balance ([`local::keep_blown_white`]).
+    #[serde(default)]
+    pub blown_white: f32,
+    /// The colour is a camera profile's the user picked: its tone curve is one for the channels, so a bright saturated
+    /// colour keeps its depth instead of turning pale ([`finish::FinishParams::sun_tone`]).
+    #[serde(default)]
+    pub channel_tone: bool,
 }
 
 /// Facts about the source the settings are interpreted against.

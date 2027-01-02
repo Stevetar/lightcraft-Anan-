@@ -154,6 +154,31 @@ fn camera_tone_and_relative_wb() {
     check("camera chroma curve edited", &src, &info, &s, &RenderRequest::fit(320, 240));
 }
 
+/// A camera profile the user picked: blown highlights stay white under a new white balance, and the curve is one for the channels.
+#[test]
+fn a_camera_profiles_whites_and_channels_match() {
+    if !gpu() {
+        return;
+    }
+    let m = lightcraft_color::Mat3([[0.9, 0.2, -0.15], [-0.3, 1.25, 0.08], [0.02, -0.12, 0.85]]);
+    let camera = lightcraft_pipeline::CameraColor {
+        tags: lightcraft_raw::ColorData { illuminant: [23, 0], color_matrix: [Some(m), None], ..Default::default() },
+        developed_for: lightcraft_color::cct::temp_tint_to_xy(3700.0, 0.0),
+        blown_white: 1.0,
+        channel_tone: true,
+    };
+    let info = SourceInfo { raw: true, as_shot_temp: 3700.0, as_shot_tint: 0.0, camera_color: Some(Arc::new(camera)), ..Default::default() };
+    let mut s = DevelopSettings::default();
+    (s.wb.mode, s.wb.temp, s.light.exposure) = (WbMode::Custom, 4550.0, 1.0);
+    // from well below to past the blown level, grey and orange
+    let mut ramp = Rgb32f::filled(160, 120, [0.0; 3]);
+    for (i, p) in ramp.data.iter_mut().enumerate() {
+        let v = (i % 160) as f32 / 120.0;
+        *p = if i / 160 < 60 { [v; 3] } else { [v, 0.4 * v, 0.05 * v] };
+    }
+    check("camera profile", &Arc::new(ramp), &info, &s, &RenderRequest::fit(160, 120));
+}
+
 fn scene(i: usize, w: usize, h: usize) -> Arc<Rgb32f> {
     Arc::new(lightcraft_scenes::demo_library()[i].render(w, h))
 }
